@@ -1,0 +1,25 @@
+database:
+  host: 172.18.0.1
+  port: 3306
+  schema: s52_voicenationNetzwerk
+  # VN_DB_USERNAME and VN_DB_PASSWORD environment variables override these values.
+  username: root
+  password: ""
+  pool-size: 10
+  connection-timeout-ms: 10000
+
+server-name: "manhunt-1"
+hub-server: "lobby"
+min-players: 2
+max-players: 8
+lobby-countdown-seconds: 20
+headstart-seconds: 30
+compass-cooldown-ms: 1000
+
+waiting-lobby:
+  world: waiting_lobby
+  x: 0.5
+  y: 65.0
+  z: 0.5
+  yaw: 0.0
+  pitch: 0.0

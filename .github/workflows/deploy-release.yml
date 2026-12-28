@@ -1,0 +1,128 @@
+name: Build, Release & Deploy
+
+on:
+  push:
+    branches: [ "master", "main" ]
+    tags: [ "v*" ]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy-${{ github.repository }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 25 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.1.0'
+
+      - name: Run tests & build shadowJar
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew test shadowJar --no-daemon
+          else
+            gradle test shadowJar --no-daemon
+          fi
+
+      - name: Upload built JAR artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-jar
+          path: |
+            build/libs/*.jar
+            !build/libs/*-plain.jar
+
+  github-release:
+    needs: build-and-test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built JAR
+        uses: actions/download-artifact@v4
+        with:
+          name: plugin-jar
+          path: dist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/*.jar
+
+  deploy-to-pelican:
+    needs: build-and-test
+    if: vars.PELICAN_PLUGIN_DIR != '' && vars.PELICAN_SERVER_ID != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built JAR
+        uses: actions/download-artifact@v4
+        with:
+          name: plugin-jar
+          path: dist
+
+      - name: Remove old plugin JAR on server
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            rm -f "${{ vars.PELICAN_PLUGIN_DIR }}/${{ github.event.repository.name }}"-*.jar
+
+      - name: Upload new plugin JAR via SCP
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          source: "dist/*.jar"
+          target: "${{ vars.PELICAN_PLUGIN_DIR }}"
+          strip_components: 1
+
+      - name: Fix permissions & restart server via Wings
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            chown -R pterodactyl:pterodactyl "${{ vars.PELICAN_PLUGIN_DIR }}"/*.jar
+            CONTAINER_UUID="${{ vars.PELICAN_SERVER_ID }}"
+            LOCK_FILE="/tmp/voicenation_restart_${CONTAINER_UUID}.lock"
+            NOW=$(date +%s)
+            LAST=0
+            if [ -f "$LOCK_FILE" ]; then
+              LAST=$(cat "$LOCK_FILE")
+            fi
+            if [ $((NOW - LAST)) -lt 60 ]; then
+              echo "Server restart skipped because it was triggered less than 60 seconds ago."
+              exit 0
+            fi
+            echo "$NOW" > "$LOCK_FILE"
+            sleep 5
+            WINGS_TOKEN=$(grep -E "^\s*token:" /etc/pelican/config.yml | head -n 1 | awk '{print $2}' | tr -d '"'\''')
+            HOST_ADDR="127.0.0.1"
+            PORT_NUM="8080"
+            curl -f -s -k -X POST "https://${HOST_ADDR}:${PORT_NUM}/api/servers/${CONTAINER_UUID}/power" \
+              -H "Authorization: Bearer ${WINGS_TOKEN}" \
+              -H "Content-Type: application/json" \
+              -d '{"action": "restart"}' || \
+            curl -f -s -X POST "http://${HOST_ADDR}:${PORT_NUM}/api/servers/${CONTAINER_UUID}/power" \
+              -H "Authorization: Bearer ${WINGS_TOKEN}" \
+              -H "Content-Type: application/json" \
+              -d '{"action": "restart"}'
