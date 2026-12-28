@@ -10,6 +10,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collection;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -77,7 +78,7 @@ public final class DatabaseManager implements AutoCloseable {
                                                         long seconds) {
         long boundedSeconds = Math.max(0, seconds);
         long lastSeen = System.currentTimeMillis();
-        String serverName = plugin.getConfig().getString("server-name", "manhunt-1");
+        String serverName = plugin.getConfig().getString("server-name", "manhunt-1").toLowerCase(Locale.ROOT);
         return start().thenRunAsync(() -> {
             try (Connection connection = dataSource.getConnection()) {
                 try (PreparedStatement statement = connection.prepareStatement(

@@ -174,23 +174,69 @@ public final class VoiceNationManhunt extends JavaPlugin implements PluginMessag
             List<String> values = new ArrayList<>(argumentCount);
             for (int i = 0; i < argumentCount; i++) values.add(input.readUTF());
             if (input.available() != 0) throw new IOException("Unexpected trailing VoiceNation payload bytes.");
-            if (!"PARTY_RESERVE_PRIVATE".equals(action)) return;
-            if (values.size() != 2 || !("true".equals(values.get(0)) || "false".equals(values.get(0)))) {
-                getLogger().warning("Ignored PARTY_RESERVE_PRIVATE with an invalid argument count or enabled value.");
-                return;
-            }
-            UUID leader;
-            try {
-                leader = UUID.fromString(values.get(1));
-            } catch (IllegalArgumentException exception) {
-                getLogger().warning("Ignored PARTY_RESERVE_PRIVATE with an invalid leader UUID.");
-                return;
-            }
             Bukkit.getScheduler().runTask(this, () -> {
-                if (isEnabled()) gameManager.reservePrivateParty(Boolean.parseBoolean(values.get(0)), leader);
+                if (!isEnabled()) return;
+                if (action.equals("PLAYTIME_REQUEST")) {
+                    handlePlaytimeRequest(values);
+                } else if (action.equals("PARTY_RESERVE_PRIVATE")) {
+                    handlePartyReservation(values);
+                }
             });
         } catch (IOException exception) {
             getLogger().log(Level.WARNING, "Received an invalid VoiceNation-Core message.", exception);
+        }
+    }
+
+    private void handlePlaytimeRequest(List<String> values) {
+        if (values.size() != 2) {
+            getLogger().warning("Core sent PLAYTIME_REQUEST with an invalid field count.");
+            return;
+        }
+        UUID requestId;
+        UUID playerId;
+        try {
+            requestId = UUID.fromString(values.get(0));
+            playerId = UUID.fromString(values.get(1));
+        } catch (IllegalArgumentException exception) {
+            getLogger().warning("Core sent PLAYTIME_REQUEST with an invalid request or player UUID.");
+            return;
+        }
+        Player player = Bukkit.getPlayer(playerId);
+        if (player == null || !player.isOnline()) {
+            getLogger().warning("Could not resolve the player for PLAYTIME_REQUEST.");
+            return;
+        }
+        sendCore(player, "PLAYTIME_RESPONSE", requestId.toString(), playerId.toString(),
+                Long.toString(playtimeSeconds(player)));
+    }
+
+    private void handlePartyReservation(List<String> values) {
+        if (values.size() != 2 || !("true".equals(values.get(0)) || "false".equals(values.get(0)))) {
+            getLogger().warning("Ignored PARTY_RESERVE_PRIVATE with an invalid argument count or enabled value.");
+            return;
+        }
+        UUID leader;
+        try {
+            leader = UUID.fromString(values.get(1));
+        } catch (IllegalArgumentException exception) {
+            getLogger().warning("Ignored PARTY_RESERVE_PRIVATE with an invalid leader UUID.");
+            return;
+        }
+        gameManager.reservePrivateParty(Boolean.parseBoolean(values.get(0)), leader);
+    }
+
+    private void sendCore(Player player, String action, String... values) {
+        if (!player.isOnline()) return;
+        try (ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+             DataOutputStream output = new DataOutputStream(bytes)) {
+            output.writeUTF(action);
+            output.writeInt(values.length);
+            for (String value : values) output.writeUTF(value);
+            player.sendPluginMessage(this, CORE_CHANNEL, bytes.toByteArray());
+        } catch (IOException exception) {
+            getLogger().log(Level.WARNING, "Could not send VoiceNation-Core message.", exception);
+        } catch (IllegalArgumentException | IllegalStateException exception) {
+            getLogger().log(Level.FINE, "Could not send VoiceNation-Core message after disconnect.", exception);
         }
     }
 
