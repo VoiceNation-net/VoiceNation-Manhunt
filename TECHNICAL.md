@@ -1,6 +1,6 @@
 # VoiceNation-Manhunt 1.0.0 – technische Übersicht
 
-Java 25, Gradle Kotlin DSL, Purpur API 26.3. Das Plugin nutzt MariaDB/HikariCP, PlaceholderAPI und optional TAB. Die Netzwerkspielzeit-Änderungen beziehen sich auf Core 1.3.5 und Lobby 1.4.8. Die unten aufgeführten Plugin-Messaging-Actions entsprechen dem Workspace-Vertrag in `../PROTOCOL.md`.
+Java 25, Gradle Kotlin DSL, Purpur API 26.3. Das Plugin nutzt MariaDB/HikariCP, PlaceholderAPI und optional TAB. Die Netzwerkspielzeit-Änderungen beziehen sich auf Core 1.3.6 und Lobby 1.4.8. Die unten aufgeführten Plugin-Messaging-Actions entsprechen dem Workspace-Vertrag in `../PROTOCOL.md`.
 
 ## Java-Pakete und Klassen
 
