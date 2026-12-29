@@ -2,6 +2,16 @@
 
 World-management and playtime/proxy infrastructure for the VoiceNation Manhunt backend. Match gameplay, queues, and inventory items are intentionally not included.
 
+The server's primary world should be configured as `waiting_lobby` (`level-name=waiting_lobby` in `server.properties`) and registered with this plugin's generator in `bukkit.yml`:
+
+```yaml
+worlds:
+  waiting_lobby:
+    generator: VoiceNation-Manhunt
+```
+
+`getDefaultWorldGenerator` supplies the void generator during the initial native world load. The plugin also reuses an already loaded `waiting_lobby`.
+
 The plugin provides:
 
 - A generated `waiting_lobby` void world and an admin `/world` command for creating, listing, entering, saving the spawn of, and deleting worlds.
@@ -9,7 +19,7 @@ The plugin provides:
 - MariaDB access through HikariCP and local playtime upserts to `vn_server_playtime` on join, quit, and every 60 seconds.
 - Live network playtime placeholders, `PLAYTIME_REQUEST` / `PLAYTIME_RESPONSE` messaging with VoiceNation-Core, and a `BungeeCord` `Connect` helper.
 
-Players are not moved automatically on join. The world commands require `voicenation.manhunt.admin`, which defaults to operators.
+Players are sent to the configured waiting-lobby spawn on join. The world commands require `voicenation.manhunt.admin`, which defaults to operators.
 
 Configure database credentials in `config.yml` or override them with `VN_DB_USERNAME` / `VN_DB_PASSWORD`. Build with Java 25 and the Gradle wrapper:
 

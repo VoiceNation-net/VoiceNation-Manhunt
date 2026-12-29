@@ -10,6 +10,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.Statistic;
 import org.bukkit.entity.Player;
 import org.bukkit.command.PluginCommand;
+import org.bukkit.generator.ChunkGenerator;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
@@ -46,6 +47,17 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     private ManhuntExpansion expansion;
     private TabHook tabHook;
     private BukkitTask playtimeSyncTask;
+
+    @Override
+    public ChunkGenerator getDefaultWorldGenerator(String worldName, String id) {
+        if ("waiting_lobby".equalsIgnoreCase(worldName)
+                || "void".equalsIgnoreCase(id)
+                || getConfig().getStringList("void-worlds").stream()
+                .anyMatch(name -> name != null && name.equalsIgnoreCase(worldName))) {
+            return new VoidChunkGenerator();
+        }
+        return null;
+    }
 
     @Override
     public void onEnable() {
@@ -114,6 +126,9 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
+        if (!player.teleport(worldManager.getWaitingLobbySpawn())) {
+            getLogger().warning("Could not teleport " + player.getName() + " to the waiting lobby on join.");
+        }
         playtimeCache.refresh(player.getUniqueId());
         synchronizePlaytime(player);
     }

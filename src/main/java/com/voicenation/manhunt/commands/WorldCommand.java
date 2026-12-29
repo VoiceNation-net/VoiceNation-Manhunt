@@ -120,7 +120,7 @@ public final class WorldCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         send(sender, "Loaded worlds:");
-        for (World world : Bukkit.getWorlds()) {
+        for (World world : worlds.listableWorlds()) {
             String type = world.getGenerator() instanceof VoidChunkGenerator ? "VOID" : "NORMAL";
             String name = MINI_MESSAGE.escapeTags(world.getName());
             String teleportButton = world.getName().matches("[A-Za-z0-9_-]+")

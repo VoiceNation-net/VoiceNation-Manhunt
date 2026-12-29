@@ -37,8 +37,11 @@ public final class WorldManager implements Listener {
     private static final String MATCH_PREFIX = "manhunt_";
     private static final String WAITING_LOBBY = "waiting_lobby";
     private static final String WORLD_NAME_PATTERN = "[A-Za-z0-9_-]+";
+    private static final List<String> LEGACY_WORLDS = List.of("world", "world_nether", "world_the_end");
     private static final List<String> PROTECTED_WORLDS =
             List.of("world", "world_nether", "world_the_end", WAITING_LOBBY);
+    private static final Set<String> SYSTEM_DIRECTORIES = Set.of(
+            "cache", "config", "libraries", "logs", "plugins", "versions", "bundler", "crash-reports");
 
     private final JavaPlugin plugin;
     private final Path worldContainer;
@@ -62,7 +65,13 @@ public final class WorldManager implements Listener {
         try {
             waitingLobby = loadWaitingLobby();
             teleportAndUnloadOrphanedGameWorlds();
-            CompletableFuture<Void> cleanup = CompletableFuture.runAsync(this::deleteAllOldGameWorldFolders);
+            List<String> unloadedLegacyWorlds = LEGACY_WORLDS.stream()
+                    .filter(name -> Bukkit.getWorld(name) == null)
+                    .toList();
+            CompletableFuture<Void> cleanup = CompletableFuture.runAsync(() -> {
+                deleteAllOldGameWorldFolders();
+                deleteEmptyLegacyWorldFolders(unloadedLegacyWorlds);
+            });
             initialization = cleanup.thenCompose(ignored -> onMainThread(this::createMatchGeneration));
         } catch (RuntimeException exception) {
             initialization = CompletableFuture.failedFuture(exception);
@@ -90,6 +99,12 @@ public final class WorldManager implements Listener {
     public World getWaitingLobby() {
         if (waitingLobby == null) throw new IllegalStateException("The waiting lobby is not loaded yet.");
         return waitingLobby;
+    }
+
+    public List<World> listableWorlds() {
+        return Bukkit.getWorlds().stream()
+                .filter(world -> !isLegacyWorldName(world.getName()))
+                .toList();
     }
 
     public Location getWaitingLobbySpawn() {
@@ -171,6 +186,9 @@ public final class WorldManager implements Listener {
 
     public World loadExistingWorld(String worldName) {
         validateWorldName(worldName);
+        if (isLegacyWorldName(worldName)) {
+            throw new IllegalArgumentException("The legacy default worlds are disabled.");
+        }
         World world = Bukkit.getWorld(worldName);
         boolean voidWorld = isConfiguredVoidWorld(worldName);
         if (world != null) {
@@ -219,14 +237,18 @@ public final class WorldManager implements Listener {
     public List<String> availableWorldNames() {
         List<String> names = new ArrayList<>();
         for (World world : Bukkit.getWorlds()) {
-            if (world.getName().matches(WORLD_NAME_PATTERN)) names.add(world.getName());
+            if (world.getName().matches(WORLD_NAME_PATTERN) && !isSystemDirectory(world.getName())
+                    && !isLegacyWorldName(world.getName())) {
+                names.add(world.getName());
+            }
         }
         try (Stream<Path> folders = Files.list(worldContainer)) {
             folders.filter(Files::isDirectory)
                     .map(path -> path.getFileName().toString())
                     .filter(name -> name.matches(WORLD_NAME_PATTERN))
-                    .filter(name -> Files.isRegularFile(resolveWorldFolder(name).resolve("level.dat")))
-                    .filter(name -> !isActiveMatchName(name) || Bukkit.getWorld(name) != null)
+                    .filter(name -> !isSystemDirectory(name))
+                    .filter(name -> !isLegacyWorldName(name))
+                    .filter(name -> isWorldFolder(resolveWorldFolder(name)))
                     .forEach(names::add);
         } catch (IOException exception) {
             plugin.getLogger().log(Level.WARNING, "Could not list saved world folders for tab completion.", exception);
@@ -237,7 +259,7 @@ public final class WorldManager implements Listener {
     public List<String> deletableWorldNames() {
         return availableWorldNames().stream()
                 .filter(name -> !isProtectedWorldName(name))
-                .filter(name -> !isActiveMatchName(name))
+                .filter(name -> !isActiveGameWorldName(name))
                 .toList();
     }
 
@@ -284,7 +306,10 @@ public final class WorldManager implements Listener {
 
     public CompletableFuture<Void> deleteWorld(String worldName) {
         validateWorldName(worldName);
-        if (isProtectedWorldName(worldName) || isReservedName(worldName)
+        if (resetInProgress.get()) {
+            throw new IllegalStateException("World deletion is unavailable while match worlds are resetting.");
+        }
+        if (isProtectedWorldName(worldName) || isActiveGameWorldName(worldName)
                 || isWaitingLobbySpawnWorld(worldName)) {
             throw new IllegalArgumentException("That world is protected and cannot be deleted.");
         }
@@ -341,13 +366,20 @@ public final class WorldManager implements Listener {
     }
 
     private World loadWaitingLobby() {
-        World world = new WorldCreator(WAITING_LOBBY)
-                .environment(World.Environment.NORMAL)
-                .type(WorldType.FLAT)
-                .generator(new VoidChunkGenerator())
-                .createWorld();
+        World world = Bukkit.getWorld(WAITING_LOBBY);
+        if (world == null) {
+            world = new WorldCreator(WAITING_LOBBY)
+                    .environment(World.Environment.NORMAL)
+                    .type(WorldType.FLAT)
+                    .generator(new VoidChunkGenerator())
+                    .createWorld();
+        }
         if (world == null) throw new IllegalStateException("Could not load or create waiting_lobby.");
         waitingLobby = world;
+        if (!(world.getGenerator() instanceof VoidChunkGenerator)) {
+            plugin.getLogger().warning("waiting_lobby is loaded without VoiceNation-Manhunt's VoidChunkGenerator; "
+                    + "configure it in bukkit.yml before first world generation.");
+        }
         prepareVoidWorld(world);
         return world;
     }
@@ -455,6 +487,18 @@ public final class WorldManager implements Listener {
         }
     }
 
+    private void deleteEmptyLegacyWorldFolders(List<String> worldNames) {
+        for (String worldName : worldNames) {
+            Path folder = resolveWorldFolder(worldName);
+            if (!Files.isDirectory(folder)) continue;
+            try (Stream<Path> entries = Files.list(folder)) {
+                if (entries.findAny().isEmpty()) Files.deleteIfExists(folder);
+            } catch (IOException exception) {
+                throw new UncheckedIOException("Could not remove empty legacy world folder " + folder + ".", exception);
+            }
+        }
+    }
+
     private void deleteWorldFolders(List<String> worldNames) {
         for (String worldName : worldNames) {
             Path folder = resolveWorldFolder(worldName);
@@ -530,6 +574,32 @@ public final class WorldManager implements Listener {
 
     private boolean isProtectedWorldName(String worldName) {
         return PROTECTED_WORLDS.stream().anyMatch(name -> name.equalsIgnoreCase(worldName));
+    }
+
+    private boolean isActiveGameWorldName(String worldName) {
+        return isWorldNamed(currentGameWorld, worldName)
+                || isWorldNamed(currentNetherWorld, worldName)
+                || isWorldNamed(currentEndWorld, worldName);
+    }
+
+    private boolean isWorldNamed(World world, String worldName) {
+        return world != null && world.getName().equalsIgnoreCase(worldName);
+    }
+
+    private boolean isWorldFolder(Path folder) {
+        return Files.isRegularFile(folder.resolve("level.dat"))
+                || Files.exists(folder.resolve("region"))
+                || Files.exists(folder.resolve("DIM-1"))
+                || Files.exists(folder.resolve("DIM1"))
+                || Files.exists(folder.resolve("data"));
+    }
+
+    private boolean isSystemDirectory(String name) {
+        return SYSTEM_DIRECTORIES.contains(name.toLowerCase(Locale.ROOT));
+    }
+
+    private boolean isLegacyWorldName(String worldName) {
+        return LEGACY_WORLDS.stream().anyMatch(name -> name.equalsIgnoreCase(worldName));
     }
 
     private boolean isReservedName(String worldName) {

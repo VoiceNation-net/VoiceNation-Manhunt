@@ -1,4 +1,4 @@
-# VoiceNation-Manhunt 1.5.1
+# VoiceNation-Manhunt 1.5.3
 
 World-management and infrastructure plugin for Purpur, built with Java 25 and Gradle Kotlin DSL. It contains no match gameplay, queue, role-selection, or inventory-item logic.
 
@@ -15,11 +15,13 @@ World-management and infrastructure plugin for Purpur, built with Java 25 and Gr
 | `ManhuntExpansion` | PlaceholderAPI `voicenation` expansion for network playtime. |
 | `TabHook` | Optional TAB playtime placeholders. |
 
-No player is teleported automatically on join. Join/quit only synchronize playtime. World creation, deletion, teleportation, and match resets occur only through `/world`.
+Players are sent to the configured waiting-lobby spawn on join; join/quit also synchronize playtime. World creation, deletion, manual teleportation, and match resets otherwise occur only through `/world`.
 
 ## World lifecycle
 
-At startup the plugin loads `waiting_lobby` as a flat void world. If block `0,64,0` is empty, it builds the 5×5 quartz platform and initializes the waiting-world spawn; void worlds use disabled daylight, weather, mob, fire, and advancement rules.
+Configure `level-name=waiting_lobby` in `server.properties` and `worlds.waiting_lobby.generator: VoiceNation-Manhunt` in `bukkit.yml` so Purpur invokes `getDefaultWorldGenerator` before the native main world is first generated. The plugin reuses that loaded `waiting_lobby`; if block `0,64,0` is empty, it builds the 5×5 quartz platform. It initializes the waiting-world spawn and disables daylight, weather, mob, fire, and advancement rules.
+
+The legacy `world`, `world_nether`, and `world_the_end` names are hidden from `/world list`, `/world tp`, and their tab completions. Empty, unloaded folders with those names are removed at startup; non-empty or loaded folders are left untouched.
 
 Before creating the first match world, loaded stale `manhunt_*` worlds are unloaded and old matching folders are deleted. Each generation uses a unique timestamp-based ID and a shared new seed for `manhunt_<id>` (NORMAL), `manhunt_<id>_nether` (NETHER), and `manhunt_<id>_the_end` (THE_END). `/world resetgame` moves players from the current three worlds to the saved waiting-lobby spawn, unloads those worlds, starts folder deletion asynchronously, and creates the next generation on the main thread. Nether and End portal events are routed within the active generation.
 
