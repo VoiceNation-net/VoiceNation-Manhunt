@@ -41,7 +41,10 @@ public final class WorldManager implements Listener {
     private static final String WORLD_NAME_PATTERN = "[A-Za-z0-9_-]+";
     private static final List<String> LEGACY_WORLDS = List.of("world", "world_nether", "world_the_end");
     private static final List<String> PROTECTED_WORLDS =
-            List.of("world", "world_nether", "world_the_end", WAITING_LOBBY);
+            List.of("world", "world_nether", "world_the_end", WAITING_LOBBY,
+                    "waiting_lobby_nether", "waiting_lobby_the_end");
+    private static final List<String> WAITING_LOBBY_DIMENSION_WORLDS =
+            List.of("waiting_lobby_nether", "waiting_lobby_the_end");
     private static final Set<String> SYSTEM_DIRECTORIES = Set.of(
             "cache", "config", "libraries", "logs", "plugins", "versions", "bundler", "crash-reports");
 
@@ -66,6 +69,7 @@ public final class WorldManager implements Listener {
         if (initialization != null) return initialization;
         try {
             waitingLobby = loadWaitingLobby();
+            unloadWaitingLobbyDimensions();
             teleportAndUnloadOrphanedGameWorlds();
             List<String> unloadedLegacyWorlds = LEGACY_WORLDS.stream()
                     .filter(name -> Bukkit.getWorld(name) == null)
@@ -73,6 +77,7 @@ public final class WorldManager implements Listener {
             CompletableFuture<Void> cleanup = CompletableFuture.runAsync(() -> {
                 deleteAllOldGameWorldFolders();
                 deleteEmptyLegacyWorldFolders(unloadedLegacyWorlds);
+                deleteWaitingLobbyDimensionFolders();
             });
             initialization = cleanup.thenCompose(ignored -> onMainThread(this::createMatchGeneration));
         } catch (RuntimeException exception) {
@@ -139,7 +144,7 @@ public final class WorldManager implements Listener {
 
     public List<World> listableWorlds() {
         return Bukkit.getWorlds().stream()
-                .filter(world -> !isLegacyWorldName(world.getName()))
+                .filter(world -> !isDisabledWorldName(world.getName()))
                 .toList();
     }
 
@@ -150,7 +155,8 @@ public final class WorldManager implements Listener {
 
         String worldName = savedSpawn.getString("world", fallbackWorld.getName());
         World spawnWorld = worldName == null ? null : Bukkit.getWorld(worldName);
-        if (spawnWorld == null && worldName != null && !isActiveMatchName(worldName)) {
+        if (spawnWorld == null && worldName != null
+                && !isDisabledWorldName(worldName) && !isActiveMatchName(worldName)) {
             try {
                 Path savedWorldFolder = resolveWorldFolder(worldName);
                 if (Files.isDirectory(savedWorldFolder)) {
@@ -160,7 +166,9 @@ public final class WorldManager implements Listener {
                 plugin.getLogger().log(Level.WARNING, "Ignoring an unsafe waiting-lobby spawn world name.", exception);
             }
         }
-        if (spawnWorld == null || isActiveMatchName(worldName)) return centeredSpawn(fallbackWorld);
+        if (spawnWorld == null || isDisabledWorldName(worldName) || isActiveMatchName(worldName)) {
+            return centeredSpawn(fallbackWorld);
+        }
         return new Location(spawnWorld,
                 savedSpawn.getDouble("x", 0.5),
                 savedSpawn.getDouble("y", 65.0),
@@ -175,6 +183,9 @@ public final class WorldManager implements Listener {
         }
         if (isGameWorld(location.getWorld())) {
             throw new IllegalArgumentException("The waiting-lobby spawn cannot be set in the active match worlds.");
+        }
+        if (isDisabledWorldName(location.getWorld().getName())) {
+            throw new IllegalArgumentException("The waiting-lobby spawn cannot be set in a disabled world.");
         }
         plugin.getConfig().set("waiting-lobby-spawn.world", location.getWorld().getName());
         plugin.getConfig().set("waiting-lobby-spawn.x", location.getX());
@@ -222,8 +233,8 @@ public final class WorldManager implements Listener {
 
     public World loadExistingWorld(String worldName) {
         validateWorldName(worldName);
-        if (isLegacyWorldName(worldName)) {
-            throw new IllegalArgumentException("The legacy default worlds are disabled.");
+        if (isDisabledWorldName(worldName)) {
+            throw new IllegalArgumentException("That world is disabled.");
         }
         World world = Bukkit.getWorld(worldName);
         boolean voidWorld = isConfiguredVoidWorld(worldName);
@@ -274,7 +285,7 @@ public final class WorldManager implements Listener {
         List<String> names = new ArrayList<>();
         for (World world : Bukkit.getWorlds()) {
             if (world.getName().matches(WORLD_NAME_PATTERN) && !isSystemDirectory(world.getName())
-                    && !isLegacyWorldName(world.getName())) {
+                    && !isDisabledWorldName(world.getName())) {
                 names.add(world.getName());
             }
         }
@@ -283,7 +294,7 @@ public final class WorldManager implements Listener {
                     .map(path -> path.getFileName().toString())
                     .filter(name -> name.matches(WORLD_NAME_PATTERN))
                     .filter(name -> !isSystemDirectory(name))
-                    .filter(name -> !isLegacyWorldName(name))
+                    .filter(name -> !isDisabledWorldName(name))
                     .filter(name -> isWorldFolder(resolveWorldFolder(name)))
                     .forEach(names::add);
         } catch (IOException exception) {
@@ -448,6 +459,22 @@ public final class WorldManager implements Listener {
         unloadWorlds(oldNames);
     }
 
+    private void unloadWaitingLobbyDimensions() {
+        Location destination = getWaitingLobbySpawn();
+        for (String worldName : WAITING_LOBBY_DIMENSION_WORLDS) {
+            World world = Bukkit.getWorld(worldName);
+            if (world == null) continue;
+            for (Player player : List.copyOf(world.getPlayers())) {
+                if (!player.teleport(destination)) {
+                    throw new IllegalStateException("Could not move players out of " + worldName + ".");
+                }
+            }
+            if (!Bukkit.unloadWorld(world, false)) {
+                throw new IllegalStateException("Could not unload " + worldName + ".");
+            }
+        }
+    }
+
     private void teleportPlayersFrom(List<String> worldNames) {
         Location destination = getWaitingLobbySpawn();
         if (worldNames.stream().anyMatch(name -> name.equalsIgnoreCase(destination.getWorld().getName()))) {
@@ -538,22 +565,33 @@ public final class WorldManager implements Listener {
 
     private void deleteWorldFolders(List<String> worldNames) {
         for (String worldName : worldNames) {
-            Path folder = resolveWorldFolder(worldName);
-            if (!folder.startsWith(worldContainer) || folder.equals(worldContainer)) {
-                throw new IllegalArgumentException("Refusing to delete an unsafe world folder.");
-            }
-            if (!Files.exists(folder)) continue;
-            try (Stream<Path> paths = Files.walk(folder)) {
-                paths.sorted(Comparator.reverseOrder()).forEach(path -> {
-                    try {
-                        Files.deleteIfExists(path);
-                    } catch (IOException exception) {
-                        throw new UncheckedIOException("Could not delete world path " + path + ".", exception);
-                    }
-                });
-            } catch (IOException exception) {
-                throw new UncheckedIOException("Could not walk world folder " + folder + ".", exception);
-            }
+            deleteFolder(resolveWorldFolder(worldName), worldContainer);
+        }
+    }
+
+    private void deleteWaitingLobbyDimensionFolders() {
+        Path waitingLobbyFolder = resolveWorldFolder(WAITING_LOBBY);
+        Path dimensionsFolder = waitingLobbyFolder.resolve("dimensions").resolve("minecraft");
+        for (String dimension : List.of("the_nether", "the_end")) {
+            deleteFolder(dimensionsFolder.resolve(dimension).normalize(), waitingLobbyFolder);
+        }
+    }
+
+    private void deleteFolder(Path folder, Path allowedParent) {
+        if (!folder.startsWith(allowedParent) || folder.equals(allowedParent)) {
+            throw new IllegalArgumentException("Refusing to delete an unsafe world folder.");
+        }
+        if (!Files.exists(folder)) return;
+        try (Stream<Path> paths = Files.walk(folder)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException exception) {
+                    throw new UncheckedIOException("Could not delete world path " + path + ".", exception);
+                }
+            });
+        } catch (IOException exception) {
+            throw new UncheckedIOException("Could not walk world folder " + folder + ".", exception);
         }
     }
 
@@ -637,6 +675,11 @@ public final class WorldManager implements Listener {
 
     private boolean isLegacyWorldName(String worldName) {
         return LEGACY_WORLDS.stream().anyMatch(name -> name.equalsIgnoreCase(worldName));
+    }
+
+    private boolean isDisabledWorldName(String worldName) {
+        return isLegacyWorldName(worldName)
+                || WAITING_LOBBY_DIMENSION_WORLDS.stream().anyMatch(name -> name.equalsIgnoreCase(worldName));
     }
 
     private boolean isReservedName(String worldName) {

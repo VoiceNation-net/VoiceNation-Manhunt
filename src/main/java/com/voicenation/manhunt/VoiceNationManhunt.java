@@ -16,6 +16,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.server.PluginEnableEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.plugin.messaging.PluginMessageListener;
 import org.bukkit.scheduler.BukkitTask;
@@ -66,7 +67,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         saveDefaultConfig();
         worldManager = new WorldManager(this);
         worldInitialization = new CompletableFuture<>();
-        Bukkit.getScheduler().runTaskLater(this, () -> worldManager.initialize().whenComplete((world, failure) -> {
+        Bukkit.getScheduler().runTask(this, () -> worldManager.initialize().whenComplete((world, failure) -> {
             if (failure != null) {
                 getLogger().log(Level.SEVERE, "Could not initialize Manhunt worlds.", failure);
                 worldInitialization.completeExceptionally(failure);
@@ -74,7 +75,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
                 return;
             }
             worldInitialization.complete(world);
-        }), 1L);
+        }));
         database = new DatabaseManager(this);
         playtimeCache = new PlaytimeCache(this, database);
 
@@ -97,15 +98,42 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
             }
         });
 
-        if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
-            expansion = new ManhuntExpansion(this, playtimeCache);
-            if (!expansion.register()) getLogger().warning("Could not register the Manhunt PlaceholderAPI expansion.");
-        }
-        if (Bukkit.getPluginManager().isPluginEnabled("TAB")) {
-            tabHook = new TabHook(this, playtimeCache);
-            tabHook.register();
-        }
+        Bukkit.getScheduler().runTask(this, this::registerAvailableIntegrations);
         getLogger().info("VoiceNation-Manhunt v" + getDescription().getVersion() + " enabled.");
+    }
+
+    @EventHandler
+    public void onPluginEnable(PluginEnableEvent event) {
+        String pluginName = event.getPlugin().getName();
+        if (pluginName.equalsIgnoreCase("PlaceholderAPI")
+                || pluginName.equalsIgnoreCase("TAB-Bridge")
+                || pluginName.equalsIgnoreCase("TAB")) {
+            registerAvailableIntegrations();
+        }
+    }
+
+    private void registerAvailableIntegrations() {
+        if (expansion == null && Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+            ManhuntExpansion candidate = new ManhuntExpansion(this, playtimeCache);
+            if (candidate.register()) {
+                expansion = candidate;
+            } else {
+                getLogger().warning("Could not register the Manhunt PlaceholderAPI expansion.");
+            }
+        }
+
+        boolean tabEnabled = Bukkit.getPluginManager().isPluginEnabled("TAB-Bridge")
+                || Bukkit.getPluginManager().isPluginEnabled("TAB");
+        if (tabHook == null && tabEnabled) {
+            TabHook candidate = new TabHook(this, playtimeCache);
+            try {
+                candidate.register();
+                tabHook = candidate;
+            } catch (RuntimeException exception) {
+                candidate.close();
+                getLogger().log(Level.WARNING, "Could not register Manhunt TAB placeholders.", exception);
+            }
+        }
     }
 
     @Override

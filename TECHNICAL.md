@@ -1,4 +1,4 @@
-# VoiceNation-Manhunt 1.5.4
+# VoiceNation-Manhunt 1.5.5
 
 World-management and infrastructure plugin for Purpur, built with Java 25 and Gradle Kotlin DSL. It contains no match gameplay, queue, role-selection, or inventory-item logic.
 
@@ -12,8 +12,8 @@ World-management and infrastructure plugin for Purpur, built with Java 25 and Gr
 | `WorldCommand` | Permission-protected `/world` create, tp, list, setspawn, resetgame, and delete subcommands with tab completion. |
 | `DatabaseManager` | HikariCP/MariaDB connection, playtime upserts, and asynchronous other-backend playtime queries. |
 | `PlaytimeCache` | Refreshes online players' other-backend playtime on join and every 60 seconds; adds the current backend's live statistic when read. |
-| `ManhuntExpansion` | PlaceholderAPI `voicenation` expansion for network playtime. |
-| `TabHook` | Optional TAB playtime placeholders. |
+| `ManhuntExpansion` | PlaceholderAPI `voicenation` expansion for network playtime and scoreboard defaults. |
+| `TabHook` | Optional TAB playtime and scoreboard placeholders. |
 
 Players are sent to the configured waiting-lobby spawn on join; join/quit also synchronize playtime. World creation, deletion, manual teleportation, and match resets otherwise occur only through `/world`.
 
@@ -21,7 +21,7 @@ Players are sent to the configured waiting-lobby spawn on join; join/quit also s
 
 Configure `level-name=waiting_lobby` in `server.properties` and `worlds.waiting_lobby.generator: VoiceNation-Manhunt` in `bukkit.yml` so Purpur invokes `getDefaultWorldGenerator` before the native main world is first generated. The plugin reuses that loaded `waiting_lobby`; if block `0,64,0` is empty, it builds the 5×5 quartz platform. It initializes the waiting-world spawn and disables daylight, weather, mob, fire, and advancement rules.
 
-The legacy `world`, `world_nether`, and `world_the_end` names are hidden from `/world list`, `/world tp`, and their tab completions. Empty, unloaded folders with those names are removed at startup; non-empty or loaded folders are left untouched.
+The legacy `world`, `world_nether`, and `world_the_end` names plus `waiting_lobby_nether` and `waiting_lobby_the_end` are hidden from `/world list`, `/world tp`, and their tab completions. The latter pair are unloaded at startup and their nested dimension folders are removed; empty, unloaded legacy folders are also removed while non-empty or loaded legacy folders are left untouched.
 
 Before creating the first match world, loaded stale `manhunt_*` worlds are unloaded and old matching folders are deleted. Each generation uses a unique timestamp-based ID and a shared new seed for `manhunt_<id>` (NORMAL), `manhunt_<id>_nether` (NETHER), and `manhunt_<id>_the_end` (THE_END). `/world resetgame` resets every online player's advancements, discovered recipes, inventory, enderchest, XP, effects, fire, health, hunger, saturation, exhaustion, and fall distance; it then moves players from the current three worlds to the saved waiting-lobby spawn, unloads those worlds, starts folder deletion asynchronously, and creates the next generation on the main thread. Recursive deletion also removes nested `advancements/` and `playerdata/` directories from the old match worlds. Nether and End portal events are routed within the active generation.
 
@@ -38,7 +38,7 @@ The shared `vn_players` table is expected to exist. Startup ensures its legacy t
 
 ## Placeholders
 
-PlaceholderAPI and TAB expose `%voicenation_playtime%` and `%voicenation_playtime_seconds%` from the live network-playtime cache. The four scoreboard placeholders are registered with pre-match defaults: `%voicenation_manhunt_role%` (`<yellow>Waiting</yellow>` in PlaceholderAPI, `&eWaiting` in TAB), `%voicenation_manhunt_time%` (`00:00`), `%voicenation_manhunt_alive%` (`0v0`), and `%voicenation_manhunt_state%` (`Waiting`).
+PlaceholderAPI and TAB-Bridge expose `%voicenation_playtime%` and `%voicenation_playtime_seconds%` from the live network-playtime cache. Registration is retried one tick after startup and on the corresponding plugin-enable event. The four scoreboard placeholders are registered with pre-match defaults: `%voicenation_manhunt_role%` (`<yellow>Waiting</yellow>` in PlaceholderAPI, `&eWaiting` in TAB), `%voicenation_manhunt_time%` (`00:00`), `%voicenation_manhunt_alive%` (`0v0`), and `%voicenation_manhunt_state%` (`Waiting`).
 
 ## Plugin messaging and commands
 
