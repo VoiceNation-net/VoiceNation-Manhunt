@@ -213,6 +213,11 @@ public final class LobbyGuiListener implements Listener {
         setMenuItem(inventory, 15, Material.PAPER, "<aqua>Team ratio voting</aqua>",
                 List.of("<gray>Current result: <white>" + queueManager.currentRatioLabel(),
                         "<gray>Open all seven ratio options."));
+        boolean autoStart = queueManager.autoStartEnabled();
+        setMenuItem(inventory, 17, autoStart ? Material.LIME_DYE : Material.GRAY_DYE,
+                autoStart ? "<green>Auto-Start: ON</green>" : "<gray>Auto-Start: OFF</gray>",
+                List.of("<gray>Automatically start when enough players join.",
+                        "<yellow>Click to turn it " + (autoStart ? "off." : "on.")));
         player.openInventory(inventory);
     }
 
@@ -273,6 +278,16 @@ public final class LobbyGuiListener implements Listener {
         }
         if (slot == 15) {
             openRatioVoting(player);
+            return;
+        }
+        if (slot == 17) {
+            boolean enabled = !queueManager.autoStartEnabled();
+            if (queueManager.setAutoStart(player, enabled)) {
+                player.sendMessage(MINI_MESSAGE.deserialize(PREFIX
+                        + "Auto-Start is now " + (enabled ? "<green>ON</green>." : "<gray>OFF</gray>.")));
+                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.0f);
+                openSettings(player);
+            }
         }
     }
 

@@ -1,5 +1,5 @@
 name: VoiceNation-Manhunt
-version: '1.5.12'
+version: '1.5.13'
 main: com.voicenation.manhunt.VoiceNationManhunt
 api-version: '1.21'
 load: STARTUP
@@ -19,6 +19,10 @@ commands:
     description: Start or shorten the waiting-lobby countdown
     usage: /forcestart
     permission: voicenation.manhunt.admin
+  manhunt:
+    description: Control your waiting-lobby role, vote, and party countdown
+    usage: /manhunt <role|vote|start|extend|autostart>
+    aliases: [mh]
 permissions:
   voicenation.manhunt.admin:
     description: Allows managing temporary and match worlds

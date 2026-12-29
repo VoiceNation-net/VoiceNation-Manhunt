@@ -1,6 +1,7 @@
 package com.voicenation.manhunt;
 
 import com.voicenation.manhunt.commands.InteractableCommand;
+import com.voicenation.manhunt.commands.ManhuntCommand;
 import com.voicenation.manhunt.commands.ForceStartCommand;
 import com.voicenation.manhunt.commands.WorldCommand;
 import com.voicenation.manhunt.database.DatabaseManager;
@@ -118,6 +119,11 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         PluginCommand forceStartCommand = Objects.requireNonNull(
                 getCommand("forcestart"), "Missing /forcestart in plugin.yml.");
         forceStartCommand.setExecutor(new ForceStartCommand(lobbyQueueManager));
+        PluginCommand manhuntCommand = Objects.requireNonNull(
+                getCommand("manhunt"), "Missing /manhunt in plugin.yml.");
+        ManhuntCommand manhuntExecutor = new ManhuntCommand(lobbyQueueManager);
+        manhuntCommand.setExecutor(manhuntExecutor);
+        manhuntCommand.setTabCompleter(manhuntExecutor);
         getServer().getMessenger().registerOutgoingPluginChannel(this, BUNGEE_CHANNEL);
         getServer().getMessenger().registerOutgoingPluginChannel(this, CORE_CHANNEL);
         getServer().getMessenger().registerIncomingPluginChannel(this, CORE_CHANNEL, this);

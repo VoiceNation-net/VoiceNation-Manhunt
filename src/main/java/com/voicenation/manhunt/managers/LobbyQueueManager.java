@@ -110,6 +110,7 @@ public final class LobbyQueueManager {
     private int maxCountdown;
     private boolean manualCountdown;
     private boolean suppressAutomaticRestart;
+    private boolean autoStart = true;
     private BukkitTask countdownTask;
 
     public LobbyQueueManager(VoiceNationManhunt plugin) {
@@ -176,10 +177,6 @@ public final class LobbyQueueManager {
         return Math.max(1, plugin.getConfig().getInt("lobby-countdown-seconds", DEFAULT_COUNTDOWN_SECONDS));
     }
 
-    private int maxExtendableCountdown() {
-        return Math.max(MAX_COUNTDOWN_SECONDS, countdownSeconds());
-    }
-
     public boolean isPrivateRound() {
         return matchMode == MatchMode.PRIVATE_PARTY;
     }
@@ -190,7 +187,31 @@ public final class LobbyQueueManager {
     }
 
     public boolean canOpenSettings(Player player) {
-        return matchMode != MatchMode.PUBLIC && isPartyLeader(player);
+        return matchMode != MatchMode.PUBLIC && isAuthorizedController(player);
+    }
+
+    public boolean autoStartEnabled() {
+        return autoStart;
+    }
+
+    public boolean setAutoStart(Player requester, boolean enabled) {
+        if (!isAuthorizedController(requester)) {
+            tell(requester, "Only a party leader or Manhunt admin can change Auto-Start.");
+            return false;
+        }
+        if (!requester.getWorld().getName().equalsIgnoreCase(WAITING_LOBBY)) {
+            tell(requester, "You must be in waiting_lobby to change Auto-Start.");
+            return false;
+        }
+
+        autoStart = enabled;
+        if (!autoStart) {
+            if (state == LobbyState.STARTING) cancelCountdown();
+        } else {
+            suppressAutomaticRestart = false;
+            updateQueueState();
+        }
+        return true;
     }
 
     public boolean canVoteRatio(Player player) {
@@ -213,9 +234,13 @@ public final class LobbyQueueManager {
         return new RatioVoteSummary(resolveDisplayedRatio(counts), Map.copyOf(counts));
     }
 
-    public void setRoleChoice(Player player, RoleChoice choice) {
-        if (!isEligible(player)) return;
-        rolePreferences.put(player.getUniqueId(), choice);
+    public boolean setRoleChoice(Player player, RoleChoice choice) {
+        UUID playerId = player.getUniqueId();
+        if (!isEligible(player) || !queueOrder.containsKey(playerId)
+                || privateParty != null && !isMemberOfReservedParty(playerId)
+                || choice == null) return false;
+        rolePreferences.put(playerId, choice);
+        return true;
     }
 
     public boolean castRatioVote(Player player, RatioOption option) {
@@ -331,12 +356,18 @@ public final class LobbyQueueManager {
                 partyLeadersByMember.replaceAll((memberId, currentLeader) ->
                         currentLeader.equals(previousLeader) ? leaderId : currentLeader);
             }
+            boolean newPartyMatch = privateParty == null || !privateParty.partyId().equals(partyId);
+            if (newPartyMatch) {
+                autoStart = true;
+                suppressAutomaticRestart = false;
+            }
             if (matchMode != MatchMode.PRIVATE_PARTY) ratioVotes.clear();
             privateParty = new PrivateParty(partyId, leaderId);
             matchMode = MatchMode.PRIVATE_PARTY;
-            if (state == LobbyState.STARTING && !manualCountdown) cancelCountdown();
+            if (!autoStart && state == LobbyState.STARTING && !manualCountdown) cancelCountdown();
             publishServerStatus();
             redirectNonPartyPlayers();
+            updateQueueState();
             return;
         }
 
@@ -344,6 +375,7 @@ public final class LobbyQueueManager {
             privateParty = null;
             matchMode = MatchMode.PUBLIC;
             ratioVotes.clear();
+            autoStart = true;
             suppressAutomaticRestart = false;
             updateQueueState();
             publishServerStatus();
@@ -464,20 +496,19 @@ public final class LobbyQueueManager {
             return false;
         }
         int previous = secondsRemaining;
-        int countdownLimit = maxExtendableCountdown();
-        secondsRemaining = Math.min(countdownLimit, secondsRemaining + 15);
-        if (secondsRemaining == previous) {
+        if (previous >= MAX_COUNTDOWN_SECONDS) {
             tell(requester, "The countdown is already at its 180-second maximum.");
             return false;
         }
-        maxCountdown = Math.min(countdownLimit, maxCountdown + secondsRemaining - previous);
+        secondsRemaining = Math.min(MAX_COUNTDOWN_SECONDS, secondsRemaining + 15);
+        maxCountdown = Math.max(maxCountdown, secondsRemaining);
         updateCountdownHud();
         announceIfMilestone(secondsRemaining);
         return true;
     }
 
     public boolean isAuthorizedController(Player player) {
-        return matchMode != MatchMode.PUBLIC && isPartyLeader(player);
+        return player.hasPermission(ADMIN_PERMISSION) || isPartyLeader(player);
     }
 
     public String currentRatioLabel() {
@@ -491,7 +522,7 @@ public final class LobbyQueueManager {
             suppressAutomaticRestart = false;
             return;
         }
-        if (matchMode == MatchMode.PUBLIC && !suppressAutomaticRestart && state == LobbyState.WAITING) {
+        if (autoStart && !suppressAutomaticRestart && state == LobbyState.WAITING) {
             beginCountdown(countdownSeconds(), false);
         }
     }
@@ -541,7 +572,8 @@ public final class LobbyQueueManager {
                 + "<green>Speedrunner:</green> <white>" + runners + "</white>; "
                 + "<red>Hunter:</red> <white>" + hunters + "</white> "
                 + "<dark_gray>(" + assignments.ratio().label() + ")");
-        suppressAutomaticRestart = !isPrivateRound() && playerCount() >= minPlayers();
+        autoStart = true;
+        suppressAutomaticRestart = playerCount() >= minPlayers();
         stopCountdown();
     }
 
