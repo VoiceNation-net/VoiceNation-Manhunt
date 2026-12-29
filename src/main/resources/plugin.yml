@@ -1,17 +1,8 @@
 name: VoiceNation-Manhunt
-version: '1.0.0'
+version: '1.0.2'
 main: com.voicenation.manhunt.VoiceNationManhunt
 api-version: '1.21'
 load: POSTWORLD
-softdepend: [PlaceholderAPI, TAB, Floodgate]
+softdepend: [PlaceholderAPI, TAB]
 authors: [VoiceNation]
-description: Crossplay Manhunt game mode for VoiceNation
-commands:
-  voidworld:
-    description: Create and manage void worlds
-    usage: /voidworld <create|tp|setspawn> [worldName]
-    permission: voicenation.manhunt.admin
-permissions:
-  voicenation.manhunt.admin:
-    description: Allows managing Manhunt void worlds and bypassing protections
-    default: op
+description: Playtime and proxy integration for VoiceNation

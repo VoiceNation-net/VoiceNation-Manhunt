@@ -1,11 +1,21 @@
 # VoiceNation-Manhunt
 
-Crossplay Manhunt for Purpur 26.3, built with Java 25 and Gradle Kotlin DSL.
+Infrastructure-only plugin for the VoiceNation Manhunt backend. Gameplay and world-management features are intentionally absent so they can be rebuilt in separate steps.
 
-See [TECHNICAL.md](TECHNICAL.md) for packages, commands, placeholders, database schema, messaging, configuration, world reset, and deployment behavior.
+The plugin currently provides:
 
-The plugin stores local server playtime in the shared MariaDB table `vn_server_playtime`; network playtime placeholders sum all server rows. Legacy `vn_players.total_playtime_seconds` values are migrated to a `lobby` row only when no server rows exist.
+- MariaDB access through HikariCP, configured in `config.yml` and overridable with `VN_DB_USERNAME` / `VN_DB_PASSWORD`.
+- Local playtime upserts to `vn_server_playtime` on join, quit, and every 60 seconds.
+- Live network playtime placeholders using a RAM cache for other backends and the current server's live playtime statistic.
+- `PLAYTIME_REQUEST` / `PLAYTIME_RESPONSE` messaging with VoiceNation-Core.
+- A `BungeeCord` `Connect` helper targeting the configured `hub-server`.
 
-Configure database credentials with `VN_DB_USERNAME` and `VN_DB_PASSWORD` where possible. Set the repository variables `PELICAN_PLUGIN_DIR` and `PELICAN_SERVER_ID` and the organization secrets `VPS_HOST`, `VPS_USER`, and `VPS_SSH_KEY` to enable release deployment. The backend must be registered with Velocity under the configured `server-name`; `hub-server` is the Velocity lobby destination.
+There are no gameplay commands. Starting, joining, or leaving does not teleport players, alter inventories, or create/delete worlds.
 
-`PARTY_RESERVE_PRIVATE` follows the wire format documented in the workspace `PROTOCOL.md`.
+Build with Java 25 and the Gradle wrapper:
+
+```text
+gradlew.bat clean build --no-daemon
+```
+
+Release deployment requires the `PELICAN_PLUGIN_DIR` and `PELICAN_SERVER_ID` repository variables and the `VPS_HOST`, `VPS_USER`, and `VPS_SSH_KEY` secrets. The uploaded artifact excludes `*-plain.jar`.
