@@ -84,7 +84,6 @@ public final class LobbyQueueManager {
     private static final String CORE_CHANNEL = "voicenation:main";
     private static final String WAITING_LOBBY = "waiting_lobby";
     private static final String ADMIN_PERMISSION = "voicenation.manhunt.admin";
-    private static final String VOTE_PERMISSION = "voicenation.manhunt.vote";
     private static final String PREFIX =
             "<gradient:#E03CE0:#FF55FF><bold>VoiceNation</bold></gradient> <dark_gray>┃ <gray>";
     private static final MiniMessage MINI_MESSAGE = MiniMessage.miniMessage();
@@ -187,15 +186,14 @@ public final class LobbyQueueManager {
     }
 
     public boolean canOpenSettings(Player player) {
-        return player.hasPermission(ADMIN_PERMISSION) || isPartyLeader(player);
+        return matchMode != MatchMode.PUBLIC && isPartyLeader(player);
     }
 
     public boolean canVoteRatio(Player player) {
         UUID playerId = player.getUniqueId();
         if (!isEligible(player) || !queueOrder.containsKey(playerId)) return false;
         if (matchMode == MatchMode.PUBLIC) return true;
-        return matchMode == MatchMode.PRIVATE_PARTY
-                && (player.hasPermission(VOTE_PERMISSION) || isMemberOfReservedParty(playerId));
+        return isMemberOfReservedParty(playerId);
     }
 
     public List<RatioOption> ratioOptions() {
@@ -443,7 +441,7 @@ public final class LobbyQueueManager {
     }
 
     public boolean isAuthorizedController(Player player) {
-        return player.hasPermission(ADMIN_PERMISSION) || isPartyLeader(player);
+        return matchMode != MatchMode.PUBLIC && isPartyLeader(player);
     }
 
     public String currentRatioLabel() {

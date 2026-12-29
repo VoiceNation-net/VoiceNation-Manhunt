@@ -73,6 +73,10 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        if (getConfig().getInt("lobby-countdown-seconds", 60) < 30) {
+            getConfig().set("lobby-countdown-seconds", 60);
+            saveConfig();
+        }
         worldManager = new WorldManager(this);
         lobbyQueueManager = new LobbyQueueManager(this);
         protectionListener = new WaitingLobbyProtectionListener(this, worldManager);

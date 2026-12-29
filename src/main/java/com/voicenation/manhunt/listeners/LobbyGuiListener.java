@@ -102,6 +102,7 @@ public final class LobbyGuiListener implements Listener {
         event.setCancelled(true);
         if (event.getClickedInventory() != event.getView().getTopInventory()
                 || !isWaitingLobby(player)) return;
+        if (holder.menuType == MenuType.SETTINGS && !queueManager.canOpenSettings(player)) return;
         switch (holder.menuType) {
             case ROLES -> handleRoleClick(player, event.getSlot());
             case SETTINGS -> handleSettingsClick(player, event.getSlot());
@@ -135,7 +136,7 @@ public final class LobbyGuiListener implements Listener {
                 List.of("<gray>Connect to the network lobby."), "hub"));
         if (queueManager.canOpenSettings(player)) {
             player.getInventory().setItem(4, hotbarItem(Material.EMERALD,
-                    "<green>Party controls</green>",
+                    "<green>Party settings & start</green>",
                     List.of("<gray>Control the queue and team ratio."), "settings"));
         } else {
             player.getInventory().setItem(4, hotbarItem(Material.PAPER,
@@ -245,6 +246,7 @@ public final class LobbyGuiListener implements Listener {
     }
 
     private void handleSettingsClick(Player player, int slot) {
+        if (!queueManager.canOpenSettings(player)) return;
         if (slot == 11) {
             if (queueManager.startManually(player)) {
                 player.sendMessage(MINI_MESSAGE.deserialize(PREFIX
