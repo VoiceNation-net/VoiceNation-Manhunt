@@ -124,7 +124,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     }
 
     private void synchronizePlaytime(Player player) {
-        long seconds = playtimeSeconds(player);
+        long seconds = Math.max(0, player.getStatistic(Statistic.PLAY_ONE_MINUTE) / 20L);
         UUID uuid = player.getUniqueId();
         CompletableFuture<Void> write = database.synchronizePlaytime(uuid, player.getName(),
                 player.getName().startsWith("."), seconds);

@@ -63,8 +63,11 @@ public final class WorldCommand implements CommandExecutor, TabCompleter {
             return filter(List.of("create", "tp", "list", "setspawn", "resetgame", "delete"), args[0]);
         }
         String subcommand = args[0].toLowerCase(Locale.ROOT);
-        if (args.length == 2 && (subcommand.equals("tp") || subcommand.equals("delete"))) {
+        if (args.length == 2 && subcommand.equals("tp")) {
             return filter(worlds.availableWorldNames(), args[1]);
+        }
+        if (args.length == 2 && subcommand.equals("delete")) {
+            return filter(worlds.deletableWorldNames(), args[1]);
         }
         if (args.length == 3 && subcommand.equals("create")) {
             return filter(List.of("void", "normal"), args[2]);

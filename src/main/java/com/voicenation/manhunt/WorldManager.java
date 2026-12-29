@@ -225,12 +225,20 @@ public final class WorldManager implements Listener {
             folders.filter(Files::isDirectory)
                     .map(path -> path.getFileName().toString())
                     .filter(name -> name.matches(WORLD_NAME_PATTERN))
+                    .filter(name -> Files.isRegularFile(resolveWorldFolder(name).resolve("level.dat")))
                     .filter(name -> !isActiveMatchName(name) || Bukkit.getWorld(name) != null)
                     .forEach(names::add);
         } catch (IOException exception) {
             plugin.getLogger().log(Level.WARNING, "Could not list saved world folders for tab completion.", exception);
         }
         return names.stream().distinct().sorted(String.CASE_INSENSITIVE_ORDER).toList();
+    }
+
+    public List<String> deletableWorldNames() {
+        return availableWorldNames().stream()
+                .filter(name -> !isProtectedWorldName(name))
+                .filter(name -> !isActiveMatchName(name))
+                .toList();
     }
 
     public CompletableFuture<World> resetGameWorlds() {

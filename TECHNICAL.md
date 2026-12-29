@@ -1,4 +1,4 @@
-# VoiceNation-Manhunt 1.5.0
+# VoiceNation-Manhunt 1.5.1
 
 World-management and infrastructure plugin for Purpur, built with Java 25 and Gradle Kotlin DSL. It contains no match gameplay, queue, role-selection, or inventory-item logic.
 
@@ -33,6 +33,10 @@ Created void-world names are persisted in `void-worlds` so `/world tp` reloads t
 Join, quit, and the 60-second task write local playtime to `vn_server_playtime` with an upsert that keeps the greater value. `%voicenation_playtime%` and `%voicenation_playtime_seconds%` read an in-memory sum of other backend rows and add `Statistic.PLAY_ONE_MINUTE / 20` from the current backend. Other-backend rows are queried asynchronously on join and once every 60 seconds.
 
 The shared `vn_players` table is expected to exist. Startup ensures its legacy total-playtime column and `vn_server_playtime` exist, then migrates positive legacy totals into a `lobby` row only when no server rows exist. Database settings are read from `config.yml`; `VN_DB_USERNAME` and `VN_DB_PASSWORD` override the configured credentials. `server-name` must match this backend's Velocity name.
+
+## Placeholders
+
+PlaceholderAPI and TAB expose `%voicenation_playtime%` and `%voicenation_playtime_seconds%` from the live network-playtime cache. The four scoreboard placeholders are registered with pre-match defaults: `%voicenation_manhunt_role%` (`<yellow>Waiting</yellow>` in PlaceholderAPI, `&eWaiting` in TAB), `%voicenation_manhunt_time%` (`00:00`), `%voicenation_manhunt_alive%` (`0v0`), and `%voicenation_manhunt_state%` (`Waiting`).
 
 ## Plugin messaging and commands
 

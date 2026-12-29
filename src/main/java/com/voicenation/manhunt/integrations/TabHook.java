@@ -29,6 +29,10 @@ public final class TabHook implements AutoCloseable {
         register("%voicenation_playtime%", player -> formatPlaytime(playtimeCache.seconds(player.getUniqueId())));
         register("%voicenation_playtime_seconds%", player -> Long.toString(
                 playtimeCache.seconds(player.getUniqueId())));
+        register("%voicenation_manhunt_role%", player -> "&eWaiting");
+        register("%voicenation_manhunt_time%", player -> "00:00");
+        register("%voicenation_manhunt_alive%", player -> "0v0");
+        register("%voicenation_manhunt_state%", player -> "Waiting");
     }
 
     private void register(String identifier, java.util.function.Function<TabPlayer, String> value) {
