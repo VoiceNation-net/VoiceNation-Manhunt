@@ -53,7 +53,9 @@ public final class LobbyGuiListener implements Listener {
 
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
-        refreshHotbar(event.getPlayer());
+        Player player = event.getPlayer();
+        if (isWaitingLobby(player)) queueManager.refreshPartyData(player);
+        refreshHotbar(player);
     }
 
     @EventHandler
@@ -67,6 +69,8 @@ public final class LobbyGuiListener implements Listener {
         if (isWaitingLobby(event.getFrom()) && !isWaitingLobby(player)) {
             queueManager.playerLeftLobby(player);
             removeHotbarItems(player);
+        } else if (!isWaitingLobby(event.getFrom()) && isWaitingLobby(player)) {
+            queueManager.refreshPartyData(player);
         }
         refreshHotbar(player);
     }
@@ -123,7 +127,10 @@ public final class LobbyGuiListener implements Listener {
             return;
         }
         queueManager.requestPartyData(player);
-        queueManager.playerEnteredLobby(player);
+        if (!queueManager.playerEnteredLobby(player)) {
+            removeHotbarItems(player);
+            return;
+        }
         if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
             removeHotbarItems(player);
             return;

@@ -56,6 +56,10 @@ import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.util.RayTraceResult;
 
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
+
 public final class WaitingLobbyProtectionListener implements Listener {
     private static final String WAITING_LOBBY = "waiting_lobby";
     private static final String INTERACTABLE_TAG = "interactable";
@@ -65,6 +69,7 @@ public final class WaitingLobbyProtectionListener implements Listener {
     private final JavaPlugin plugin;
     private final WorldManager worldManager;
     private final NamespacedKey lobbyHotbarKey;
+    private final Set<UUID> joiningPlayers = new HashSet<>();
 
     public WaitingLobbyProtectionListener(JavaPlugin plugin, WorldManager worldManager) {
         this.plugin = plugin;
@@ -419,18 +424,34 @@ public final class WaitingLobbyProtectionListener implements Listener {
 
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
-        normalizePlayer(event.getPlayer());
+        Player player = event.getPlayer();
+        if (isWaitingLobby(player.getWorld())) {
+            normalizePlayer(player, false);
+            return;
+        }
+        joiningPlayers.add(player.getUniqueId());
+        Bukkit.getScheduler().runTaskLater(plugin,
+                () -> joiningPlayers.remove(player.getUniqueId()), 100L);
+    }
+
+    @EventHandler
+    public void onPlayerQuit(org.bukkit.event.player.PlayerQuitEvent event) {
+        joiningPlayers.remove(event.getPlayer().getUniqueId());
     }
 
     @EventHandler
     public void onPlayerChangedWorld(PlayerChangedWorldEvent event) {
-        if (isWaitingLobby(event.getPlayer().getWorld())) normalizePlayer(event.getPlayer());
+        Player player = event.getPlayer();
+        if (isWaitingLobby(player.getWorld())) {
+            boolean initialJoinTeleport = joiningPlayers.remove(player.getUniqueId());
+            normalizePlayer(player, !initialJoinTeleport);
+        }
     }
 
-    private void normalizePlayer(Player player) {
+    private void normalizePlayer(Player player, boolean preserveAdminMode) {
         if (!isWaitingLobby(player.getWorld())) return;
         boolean admin = player.hasPermission(ADMIN_PERMISSION) || player.hasPermission(BUILD_PERMISSION);
-        if (admin && (player.getGameMode() == GameMode.CREATIVE
+        if (preserveAdminMode && admin && (player.getGameMode() == GameMode.CREATIVE
                 || player.getGameMode() == GameMode.SPECTATOR)) return;
         player.setGameMode(GameMode.SURVIVAL);
         player.setHealth(player.getMaxHealth());

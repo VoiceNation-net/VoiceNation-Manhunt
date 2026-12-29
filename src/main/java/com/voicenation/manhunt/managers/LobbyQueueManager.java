@@ -5,9 +5,9 @@ import org.bukkit.GameMode;
 import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
-import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 import net.kyori.adventure.text.minimessage.MiniMessage;
+import com.voicenation.manhunt.VoiceNationManhunt;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -90,14 +90,15 @@ public final class LobbyQueueManager {
     private static final int DEFAULT_COUNTDOWN_SECONDS = 60;
     private static final int MAX_COUNTDOWN_SECONDS = 180;
     private static final RatioOption DEFAULT_RATIO = RatioOption.THIRTY_SEVENTY;
-    private static final int[] ANNOUNCEMENT_SECONDS = {30, 10, 5, 3, 2, 1};
+    private static final int[] ANNOUNCEMENT_SECONDS = {30, 10, 5, 4, 3, 2, 1};
 
-    private final JavaPlugin plugin;
+    private final VoiceNationManhunt plugin;
     private final Map<UUID, Long> queueOrder = new LinkedHashMap<>();
     private final Map<UUID, RoleChoice> rolePreferences = new ConcurrentHashMap<>();
     private final Map<UUID, RatioOption> ratioVotes = new HashMap<>();
     private final Map<UUID, UUID> partyLeadersByMember = new HashMap<>();
     private final Map<UUID, Long> lastPartyDataRequest = new HashMap<>();
+    private final Set<UUID> partyDataKnown = ConcurrentHashMap.newKeySet();
     private final Map<UUID, ExperienceSnapshot> savedExperience = new HashMap<>();
     private final List<RatioOption> ratioOptions = List.of(RatioOption.values());
     private final long countdownIntervalTicks;
@@ -111,7 +112,7 @@ public final class LobbyQueueManager {
     private boolean suppressAutomaticRestart;
     private BukkitTask countdownTask;
 
-    public LobbyQueueManager(JavaPlugin plugin) {
+    public LobbyQueueManager(VoiceNationManhunt plugin) {
         this.plugin = plugin;
         countdownIntervalTicks = 20L;
     }
@@ -172,8 +173,11 @@ public final class LobbyQueueManager {
     }
 
     private int countdownSeconds() {
-        return Math.max(1, Math.min(DEFAULT_COUNTDOWN_SECONDS,
-                plugin.getConfig().getInt("lobby-countdown-seconds", DEFAULT_COUNTDOWN_SECONDS)));
+        return Math.max(1, plugin.getConfig().getInt("lobby-countdown-seconds", DEFAULT_COUNTDOWN_SECONDS));
+    }
+
+    private int maxExtendableCountdown() {
+        return Math.max(MAX_COUNTDOWN_SECONDS, countdownSeconds());
     }
 
     public boolean isPrivateRound() {
@@ -228,33 +232,48 @@ public final class LobbyQueueManager {
         }
     }
 
-    public void playerEnteredLobby(Player player) {
+    public boolean playerEnteredLobby(Player player) {
         if (!isEligible(player)) {
             removeFromQueue(player.getUniqueId());
-            return;
+            return false;
         }
-        if (!queueOrder.containsKey(player.getUniqueId())) {
-            pruneQueue();
-            if (queueOrder.size() >= maxPlayers()) {
-                tell(player, "This waiting lobby is full.");
-                return;
+        UUID playerId = player.getUniqueId();
+        if (matchMode != MatchMode.PUBLIC && !player.hasPermission(ADMIN_PERMISSION)
+                && !isMemberOfReservedParty(playerId)) {
+            if (!partyDataKnown.contains(playerId)) {
+                requestPartyData(player);
+                return false;
             }
-            queueOrder.put(player.getUniqueId(), nextJoinOrder++);
+            rejectLobbyEntry(player);
+            return false;
+        }
+        if (!queueOrder.containsKey(playerId)) {
+            pruneQueue();
+            if (playerCount() >= maxPlayers()) {
+                rejectLobbyEntry(player);
+                return false;
+            }
+            queueOrder.put(playerId, nextJoinOrder++);
+            publishServerStatus();
         }
         if (state == LobbyState.STARTING) saveExperience(player);
         updateQueueState();
+        return true;
     }
 
     public void playerLeftLobby(Player player) {
         removeFromQueue(player.getUniqueId());
         updateQueueState();
+        publishServerStatus();
     }
 
     public void playerQuit(UUID playerId) {
         removeFromQueue(playerId);
         partyLeadersByMember.remove(playerId);
         lastPartyDataRequest.remove(playerId);
+        partyDataKnown.remove(playerId);
         updateQueueState();
+        publishServerStatus();
     }
 
     public void requestPartyData(Player player) {
@@ -263,6 +282,17 @@ public final class LobbyQueueManager {
         if (previous != null && now - previous < 5_000L) return;
         lastPartyDataRequest.put(player.getUniqueId(), now);
         sendCore(player, "PARTY_DATA_REQUEST", player.getUniqueId().toString());
+    }
+
+    public void refreshPartyData(Player player) {
+        UUID playerId = player.getUniqueId();
+        UUID previousLeader = partyLeadersByMember.remove(playerId);
+        if (playerId.equals(previousLeader)) {
+            partyLeadersByMember.entrySet().removeIf(entry -> entry.getValue().equals(previousLeader));
+        }
+        partyDataKnown.remove(playerId);
+        lastPartyDataRequest.remove(playerId);
+        requestPartyData(player);
     }
 
     public void handlePartyReservation(List<String> values) {
@@ -305,6 +335,8 @@ public final class LobbyQueueManager {
             privateParty = new PrivateParty(partyId, leaderId);
             matchMode = MatchMode.PRIVATE_PARTY;
             if (state == LobbyState.STARTING && !manualCountdown) cancelCountdown();
+            publishServerStatus();
+            redirectNonPartyPlayers();
             return;
         }
 
@@ -314,6 +346,7 @@ public final class LobbyQueueManager {
             ratioVotes.clear();
             suppressAutomaticRestart = false;
             updateQueueState();
+            publishServerStatus();
         }
     }
 
@@ -338,13 +371,14 @@ public final class LobbyQueueManager {
             return;
         }
         if (leaderValue.isEmpty()) {
+            partyDataKnown.add(viewerId);
             UUID previousLeader = partyLeadersByMember.get(viewerId);
             if (viewerId.equals(previousLeader)) {
                 partyLeadersByMember.entrySet().removeIf(entry -> entry.getValue().equals(viewerId));
             } else {
                 partyLeadersByMember.remove(viewerId);
             }
-            updateQueueState();
+            playerEnteredLobby(viewer);
             return;
         }
 
@@ -373,7 +407,8 @@ public final class LobbyQueueManager {
             partyLeadersByMember.entrySet().removeIf(entry -> entry.getValue().equals(previousLeader));
         }
         for (UUID memberId : members) partyLeadersByMember.put(memberId, leaderId);
-        updateQueueState();
+        partyDataKnown.add(viewerId);
+        playerEnteredLobby(viewer);
     }
 
     public boolean startManually(Player requester) {
@@ -429,12 +464,13 @@ public final class LobbyQueueManager {
             return false;
         }
         int previous = secondsRemaining;
-        secondsRemaining = Math.min(MAX_COUNTDOWN_SECONDS, secondsRemaining + 15);
+        int countdownLimit = maxExtendableCountdown();
+        secondsRemaining = Math.min(countdownLimit, secondsRemaining + 15);
         if (secondsRemaining == previous) {
             tell(requester, "The countdown is already at its 180-second maximum.");
             return false;
         }
-        maxCountdown = Math.min(MAX_COUNTDOWN_SECONDS, maxCountdown + secondsRemaining - previous);
+        maxCountdown = Math.min(countdownLimit, maxCountdown + secondsRemaining - previous);
         updateCountdownHud();
         announceIfMilestone(secondsRemaining);
         return true;
@@ -464,7 +500,7 @@ public final class LobbyQueueManager {
         if (playerCount() < minPlayers()) return;
         state = LobbyState.STARTING;
         manualCountdown = manual;
-        secondsRemaining = Math.max(1, Math.min(MAX_COUNTDOWN_SECONDS, seconds));
+        secondsRemaining = Math.max(1, seconds);
         maxCountdown = secondsRemaining;
         savedExperience.clear();
         for (Player player : participants()) saveExperience(player);
@@ -673,6 +709,38 @@ public final class LobbyQueueManager {
     private boolean isMemberOfReservedParty(UUID playerId) {
         return privateParty != null && (privateParty.leaderId().equals(playerId)
                 || privateParty.leaderId().equals(partyLeadersByMember.get(playerId)));
+    }
+
+    private void rejectLobbyEntry(Player player) {
+        player.sendMessage(MINI_MESSAGE.deserialize(
+                "<red>This Manhunt server is full or reserved for a private party.</red>"));
+        queueOrder.remove(player.getUniqueId());
+        updateQueueState();
+        publishServerStatus();
+        sendCore(player, "MANHUNT_ROUTE_REQUEST");
+    }
+
+    private void redirectNonPartyPlayers() {
+        for (Player player : lobbyWorldPlayers()) {
+            UUID playerId = player.getUniqueId();
+            if (player.hasPermission(ADMIN_PERMISSION) || isMemberOfReservedParty(playerId)) continue;
+            partyDataKnown.remove(playerId);
+            partyLeadersByMember.remove(playerId);
+            lastPartyDataRequest.remove(playerId);
+            requestPartyData(player);
+        }
+        updateQueueState();
+        publishServerStatus();
+    }
+
+    private void publishServerStatus() {
+        int queuedPlayers = playerCount();
+        int capacity = maxPlayers();
+        for (Player carrier : Bukkit.getOnlinePlayers()) {
+            if (!carrier.isOnline()) continue;
+            sendCore(carrier, "MANHUNT_STATUS", Integer.toString(queuedPlayers), Integer.toString(capacity));
+            return;
+        }
     }
 
     private void sendCore(Player player, String action, String... values) {

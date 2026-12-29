@@ -73,8 +73,16 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     @Override
     public void onEnable() {
         saveDefaultConfig();
-        if (getConfig().getInt("lobby-countdown-seconds", 60) < 30) {
+        boolean migratedConfig = false;
+        if (getConfig().getInt("max-players", 16) == 8) {
+            getConfig().set("max-players", 16);
+            migratedConfig = true;
+        }
+        if (getConfig().getInt("lobby-countdown-seconds", 60) == 20) {
             getConfig().set("lobby-countdown-seconds", 60);
+            migratedConfig = true;
+        }
+        if (migratedConfig) {
             saveConfig();
         }
         worldManager = new WorldManager(this);
@@ -133,6 +141,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         });
 
         Bukkit.getScheduler().runTask(this, this::registerAvailableIntegrations);
+        Bukkit.getScheduler().runTask(this, lobbyGuiListener::refreshOnlineHotbars);
         getLogger().info("VoiceNation-Manhunt v" + getDescription().getVersion() + " enabled.");
     }
 
@@ -244,13 +253,17 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
             getLogger().warning("Cannot connect players to the hub: hub-server is blank.");
             return;
         }
+        sendConnect(player, hub);
+    }
+
+    private void sendConnect(Player player, String serverName) {
         try (ByteArrayOutputStream bytes = new ByteArrayOutputStream();
              DataOutputStream output = new DataOutputStream(bytes)) {
             output.writeUTF("Connect");
-            output.writeUTF(hub);
+            output.writeUTF(serverName);
             player.sendPluginMessage(this, BUNGEE_CHANNEL, bytes.toByteArray());
         } catch (IOException exception) {
-            getLogger().log(Level.WARNING, "Could not send player to the Velocity hub.", exception);
+            getLogger().log(Level.WARNING, "Could not send a Velocity connection request.", exception);
         } catch (IllegalArgumentException | IllegalStateException exception) {
             getLogger().log(Level.FINE, "Could not connect a player after disconnect.", exception);
         }
