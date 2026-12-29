@@ -1,4 +1,4 @@
-# VoiceNation-Manhunt 1.5.5
+# VoiceNation-Manhunt 1.5.6
 
 World-management and infrastructure plugin for Purpur, built with Java 25 and Gradle Kotlin DSL. It contains no match gameplay, queue, role-selection, or inventory-item logic.
 
@@ -10,6 +10,8 @@ World-management and infrastructure plugin for Purpur, built with Java 25 and Gr
 | `VoidChunkGenerator` | Empty chunk generator with all vanilla generation stages disabled. |
 | `WorldManager` | `waiting_lobby`, unique match-world generations, startup cleanup, safe teleport locations, portal routing, and asynchronous world-folder deletion. |
 | `WorldCommand` | Permission-protected `/world` create, tp, list, setspawn, resetgame, and delete subcommands with tab completion. |
+| `WaitingLobbyProtectionListener` | Build/interact protection, player safety, and void recovery restricted to `waiting_lobby`. |
+| `InteractableCommand` | Creates/removes exact-block `interactable` markers in `waiting_lobby`. |
 | `DatabaseManager` | HikariCP/MariaDB connection, playtime upserts, and asynchronous other-backend playtime queries. |
 | `PlaytimeCache` | Refreshes online players' other-backend playtime on join and every 60 seconds; adds the current backend's live statistic when read. |
 | `ManhuntExpansion` | PlaceholderAPI `voicenation` expansion for network playtime and scoreboard defaults. |
@@ -19,13 +21,17 @@ Players are sent to the configured waiting-lobby spawn on join; join/quit also s
 
 ## World lifecycle
 
-Configure `level-name=waiting_lobby` in `server.properties` and `worlds.waiting_lobby.generator: VoiceNation-Manhunt` in `bukkit.yml` so Purpur invokes `getDefaultWorldGenerator` before the native main world is first generated. The plugin reuses that loaded `waiting_lobby`; if block `0,64,0` is empty, it builds the 5×5 quartz platform. It initializes the waiting-world spawn and disables daylight, weather, mob, fire, and advancement rules.
+Configure `level-name=waiting_lobby` in `server.properties` and `worlds.waiting_lobby.generator: VoiceNation-Manhunt` in `bukkit.yml` so Purpur invokes `getDefaultWorldGenerator` before the native main world is first generated. The plugin reuses that loaded `waiting_lobby`; if block `0,63,0` is empty, it builds the 5×5 quartz platform at `y=63` and sets the default spawn to `(0.5, 64.0, 0.5)`. The configurable void-recovery boundary is `void-y-threshold` (default `-64.0`). The plugin disables daylight, weather, mob, fire, and advancement rules.
+
+Waiting-lobby protection applies only when the world name is `waiting_lobby`. Players are protected from block/entity changes, damage, hunger, drops, pickups, creature spawns, and weather changes; creative players with `voicenation.manhunt.admin` or `voicenation.lobby.build` can build. Interactions and mounting can also be explicitly enabled by an `interactable` marker in the exact target block. Players entering the lobby are set to Adventure with full health and hunger, except permitted admins already in Creative or Spectator.
 
 The legacy `world`, `world_nether`, and `world_the_end` names plus `waiting_lobby_nether` and `waiting_lobby_the_end` are hidden from `/world list`, `/world tp`, and their tab completions. The latter pair are unloaded at startup and their nested dimension folders are removed; empty, unloaded legacy folders are also removed while non-empty or loaded legacy folders are left untouched.
 
 Before creating the first match world, loaded stale `manhunt_*` worlds are unloaded and old matching folders are deleted. Each generation uses a unique timestamp-based ID and a shared new seed for `manhunt_<id>` (NORMAL), `manhunt_<id>_nether` (NETHER), and `manhunt_<id>_the_end` (THE_END). `/world resetgame` resets every online player's advancements, discovered recipes, inventory, enderchest, XP, effects, fire, health, hunger, saturation, exhaustion, and fall distance; it then moves players from the current three worlds to the saved waiting-lobby spawn, unloads those worlds, starts folder deletion asynchronously, and creates the next generation on the main thread. Recursive deletion also removes nested `advancements/` and `playerdata/` directories from the old match worlds. Nether and End portal events are routed within the active generation.
 
 `/world delete` protects `world`, `world_nether`, `world_the_end`, `waiting_lobby`, the configured waiting-lobby spawn world, and the active match worlds. World names are restricted to ASCII letters, digits, underscores, and hyphens.
+
+`/interactable <x> <y> <z>` creates a tagged marker at the exact 3D block center; coordinates accept absolute values or `~` offsets. `/interactable remove` removes nearby markers. Both forms are restricted to `waiting_lobby` and require `voicenation.manhunt.admin`.
 
 `waiting-lobby-spawn` stores `world`, `x`, `y`, `z`, `yaw`, and `pitch`. `/world setspawn` saves the player's exact location and updates that world's block spawn.
 Created void-world names are persisted in `void-worlds` so `/world tp` reloads them with `VoidChunkGenerator` after a restart.

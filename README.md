@@ -16,6 +16,7 @@ The plugin loads at `STARTUP`; world-manager initialization is deferred until th
 The plugin provides:
 
 - A generated `waiting_lobby` void world and an admin `/world` command for creating, listing, entering, saving the spawn of, and deleting worlds.
+- A waiting-lobby-only protection system and `/interactable <x> <y> <z>` markers for explicitly permitted block/entity interactions.
 - A fresh `manhunt_<id>`, `manhunt_<id>_nether`, and `manhunt_<id>_the_end` world generation at startup and on `/world resetgame`. Previous match-world folders are removed without restarting the server.
 - `/world resetgame` clears online players' advancements, recipes, inventory, enderchest, XP, effects, and survival status; old match-world folders (including nested `advancements/` and `playerdata/`) are removed.
 - MariaDB access through HikariCP and local playtime upserts to `vn_server_playtime` on join, quit, and every 60 seconds.

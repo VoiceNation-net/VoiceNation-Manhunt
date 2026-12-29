@@ -171,7 +171,7 @@ public final class WorldManager implements Listener {
         }
         return new Location(spawnWorld,
                 savedSpawn.getDouble("x", 0.5),
-                savedSpawn.getDouble("y", 65.0),
+                savedSpawn.getDouble("y", 64.0),
                 savedSpawn.getDouble("z", 0.5),
                 (float) savedSpawn.getDouble("yaw", 0.0),
                 (float) savedSpawn.getDouble("pitch", 0.0));
@@ -433,14 +433,14 @@ public final class WorldManager implements Listener {
     }
 
     private void prepareVoidWorld(World world) {
-        boolean uninitialized = world.getBlockAt(0, 64, 0).getType().isAir();
+        boolean uninitialized = world.getBlockAt(0, 63, 0).getType().isAir();
         if (uninitialized) {
             for (int x = -2; x <= 2; x++) {
                 for (int z = -2; z <= 2; z++) {
-                    world.getBlockAt(x, 64, z).setType(Material.QUARTZ_BLOCK, false);
+                    world.getBlockAt(x, 63, z).setType(Material.QUARTZ_BLOCK, false);
                 }
             }
-            world.setSpawnLocation(0, 65, 0);
+            world.setSpawnLocation(0, 64, 0);
         }
         world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, false);
         world.setGameRule(GameRule.DO_WEATHER_CYCLE, false);

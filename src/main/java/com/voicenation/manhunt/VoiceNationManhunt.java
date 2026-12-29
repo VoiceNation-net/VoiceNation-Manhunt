@@ -1,22 +1,24 @@
 package com.voicenation.manhunt;
 
+import com.voicenation.manhunt.commands.InteractableCommand;
 import com.voicenation.manhunt.commands.WorldCommand;
 import com.voicenation.manhunt.database.DatabaseManager;
 import com.voicenation.manhunt.expansions.ManhuntExpansion;
 import com.voicenation.manhunt.integrations.PlaytimeCache;
 import com.voicenation.manhunt.integrations.TabHook;
+import com.voicenation.manhunt.listeners.WaitingLobbyProtectionListener;
 import me.clip.placeholderapi.PlaceholderAPI;
 import org.bukkit.Bukkit;
 import org.bukkit.Statistic;
 import org.bukkit.World;
-import org.bukkit.entity.Player;
 import org.bukkit.command.PluginCommand;
-import org.bukkit.generator.ChunkGenerator;
+import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.server.PluginEnableEvent;
+import org.bukkit.generator.ChunkGenerator;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.plugin.messaging.PluginMessageListener;
 import org.bukkit.scheduler.BukkitTask;
@@ -46,6 +48,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     private DatabaseManager database;
     private PlaytimeCache playtimeCache;
     private WorldManager worldManager;
+    private WaitingLobbyProtectionListener protectionListener;
     private ManhuntExpansion expansion;
     private TabHook tabHook;
     private BukkitTask playtimeSyncTask;
@@ -66,6 +69,8 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     public void onEnable() {
         saveDefaultConfig();
         worldManager = new WorldManager(this);
+        protectionListener = new WaitingLobbyProtectionListener(this, worldManager);
+        getServer().getPluginManager().registerEvents(protectionListener, this);
         worldInitialization = new CompletableFuture<>();
         Bukkit.getScheduler().runTask(this, () -> worldManager.initialize().whenComplete((world, failure) -> {
             if (failure != null) {
@@ -74,6 +79,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
                 Bukkit.getScheduler().runTask(this, () -> Bukkit.getPluginManager().disablePlugin(this));
                 return;
             }
+            protectionListener.protectLoadedCushions();
             worldInitialization.complete(world);
         }));
         database = new DatabaseManager(this);
@@ -84,6 +90,11 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         WorldCommand worldExecutor = new WorldCommand(this, worldManager);
         worldCommand.setExecutor(worldExecutor);
         worldCommand.setTabCompleter(worldExecutor);
+        PluginCommand interactableCommand = Objects.requireNonNull(
+                getCommand("interactable"), "Missing /interactable in plugin.yml.");
+        InteractableCommand interactableExecutor = new InteractableCommand(this);
+        interactableCommand.setExecutor(interactableExecutor);
+        interactableCommand.setTabCompleter(interactableExecutor);
         getServer().getMessenger().registerOutgoingPluginChannel(this, BUNGEE_CHANNEL);
         getServer().getMessenger().registerOutgoingPluginChannel(this, CORE_CHANNEL);
         getServer().getMessenger().registerIncomingPluginChannel(this, CORE_CHANNEL, this);

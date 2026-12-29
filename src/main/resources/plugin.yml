@@ -1,5 +1,5 @@
 name: VoiceNation-Manhunt
-version: '1.5.5'
+version: '1.5.6'
 main: com.voicenation.manhunt.VoiceNationManhunt
 api-version: '1.21'
 load: STARTUP
@@ -11,7 +11,14 @@ commands:
     description: Manage temporary and match worlds
     usage: /world <create|tp|list|setspawn|resetgame|delete>
     permission: voicenation.manhunt.admin
+  interactable:
+    description: Mark a waiting-lobby block as interactable
+    usage: /interactable <x> <y> <z> or /interactable remove
+    permission: voicenation.manhunt.admin
 permissions:
   voicenation.manhunt.admin:
     description: Allows managing temporary and match worlds
     default: op
+  voicenation.lobby.build:
+    description: Allows building in the waiting lobby while in creative mode
+    default: false
