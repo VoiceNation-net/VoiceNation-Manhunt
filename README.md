@@ -1,18 +1,17 @@
 # VoiceNation-Manhunt
 
-Infrastructure-only plugin for the VoiceNation Manhunt backend. Gameplay and world-management features are intentionally absent so they can be rebuilt in separate steps.
+World-management and playtime/proxy infrastructure for the VoiceNation Manhunt backend. Match gameplay, queues, and inventory items are intentionally not included.
 
-The plugin currently provides:
+The plugin provides:
 
-- MariaDB access through HikariCP, configured in `config.yml` and overridable with `VN_DB_USERNAME` / `VN_DB_PASSWORD`.
-- Local playtime upserts to `vn_server_playtime` on join, quit, and every 60 seconds.
-- Live network playtime placeholders using a RAM cache for other backends and the current server's live playtime statistic.
-- `PLAYTIME_REQUEST` / `PLAYTIME_RESPONSE` messaging with VoiceNation-Core.
-- A `BungeeCord` `Connect` helper targeting the configured `hub-server`.
+- A generated `waiting_lobby` void world and an admin `/world` command for creating, listing, entering, saving the spawn of, and deleting worlds.
+- A fresh `manhunt_<id>`, `manhunt_<id>_nether`, and `manhunt_<id>_the_end` world generation at startup and on `/world resetgame`. Previous match-world folders are removed without restarting the server.
+- MariaDB access through HikariCP and local playtime upserts to `vn_server_playtime` on join, quit, and every 60 seconds.
+- Live network playtime placeholders, `PLAYTIME_REQUEST` / `PLAYTIME_RESPONSE` messaging with VoiceNation-Core, and a `BungeeCord` `Connect` helper.
 
-There are no gameplay commands. Starting, joining, or leaving does not teleport players, alter inventories, or create/delete worlds.
+Players are not moved automatically on join. The world commands require `voicenation.manhunt.admin`, which defaults to operators.
 
-Build with Java 25 and the Gradle wrapper:
+Configure database credentials in `config.yml` or override them with `VN_DB_USERNAME` / `VN_DB_PASSWORD`. Build with Java 25 and the Gradle wrapper:
 
 ```text
 gradlew.bat clean build --no-daemon

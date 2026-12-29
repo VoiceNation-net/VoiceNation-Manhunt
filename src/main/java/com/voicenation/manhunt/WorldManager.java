@@ -1,0 +1,571 @@
+package com.voicenation.manhunt;
+
+import org.bukkit.Bukkit;
+import org.bukkit.GameRule;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.WorldCreator;
+import org.bukkit.WorldType;
+import org.bukkit.block.Biome;
+import org.bukkit.block.Block;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerPortalEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.plugin.java.JavaPlugin;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.logging.Level;
+import java.util.stream.Stream;
+
+public final class WorldManager implements Listener {
+    private static final String MATCH_PREFIX = "manhunt_";
+    private static final String WAITING_LOBBY = "waiting_lobby";
+    private static final String WORLD_NAME_PATTERN = "[A-Za-z0-9_-]+";
+    private static final List<String> PROTECTED_WORLDS =
+            List.of("world", "world_nether", "world_the_end", WAITING_LOBBY);
+
+    private final JavaPlugin plugin;
+    private final Path worldContainer;
+    private final AtomicLong lastMatchId = new AtomicLong();
+    private final AtomicBoolean resetInProgress = new AtomicBoolean();
+    private final Set<String> deletingWorlds = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private World waitingLobby;
+    private volatile World currentGameWorld;
+    private volatile World currentNetherWorld;
+    private volatile World currentEndWorld;
+    private CompletableFuture<World> initialization;
+
+    public WorldManager(JavaPlugin plugin) {
+        this.plugin = plugin;
+        worldContainer = plugin.getServer().getWorldContainer().toPath().toAbsolutePath().normalize();
+        Bukkit.getPluginManager().registerEvents(this, plugin);
+    }
+
+    public CompletableFuture<World> initialize() {
+        if (initialization != null) return initialization;
+        try {
+            waitingLobby = loadWaitingLobby();
+            teleportAndUnloadOrphanedGameWorlds();
+            CompletableFuture<Void> cleanup = CompletableFuture.runAsync(this::deleteAllOldGameWorldFolders);
+            initialization = cleanup.thenCompose(ignored -> onMainThread(this::createMatchGeneration));
+        } catch (RuntimeException exception) {
+            initialization = CompletableFuture.failedFuture(exception);
+        }
+        return initialization;
+    }
+
+    public World getCurrentGameWorld() {
+        return currentGameWorld;
+    }
+
+    public World getCurrentNetherWorld() {
+        return currentNetherWorld;
+    }
+
+    public World getCurrentEndWorld() {
+        return currentEndWorld;
+    }
+
+    public boolean isGameWorld(World world) {
+        return world != null && (world.equals(currentGameWorld)
+                || world.equals(currentNetherWorld) || world.equals(currentEndWorld));
+    }
+
+    public World getWaitingLobby() {
+        if (waitingLobby == null) throw new IllegalStateException("The waiting lobby is not loaded yet.");
+        return waitingLobby;
+    }
+
+    public Location getWaitingLobbySpawn() {
+        World fallbackWorld = getWaitingLobby();
+        var savedSpawn = plugin.getConfig().getConfigurationSection("waiting-lobby-spawn");
+        if (savedSpawn == null) return centeredSpawn(fallbackWorld);
+
+        String worldName = savedSpawn.getString("world", fallbackWorld.getName());
+        World spawnWorld = worldName == null ? null : Bukkit.getWorld(worldName);
+        if (spawnWorld == null && worldName != null && !isActiveMatchName(worldName)) {
+            try {
+                Path savedWorldFolder = resolveWorldFolder(worldName);
+                if (Files.isDirectory(savedWorldFolder)) {
+                    spawnWorld = new WorldCreator(worldName).createWorld();
+                }
+            } catch (IllegalArgumentException exception) {
+                plugin.getLogger().log(Level.WARNING, "Ignoring an unsafe waiting-lobby spawn world name.", exception);
+            }
+        }
+        if (spawnWorld == null || isActiveMatchName(worldName)) return centeredSpawn(fallbackWorld);
+        return new Location(spawnWorld,
+                savedSpawn.getDouble("x", 0.5),
+                savedSpawn.getDouble("y", 65.0),
+                savedSpawn.getDouble("z", 0.5),
+                (float) savedSpawn.getDouble("yaw", 0.0),
+                (float) savedSpawn.getDouble("pitch", 0.0));
+    }
+
+    public void setWaitingLobbySpawn(Location location) {
+        if (location == null || location.getWorld() == null) {
+            throw new IllegalArgumentException("A world location is required.");
+        }
+        if (isGameWorld(location.getWorld())) {
+            throw new IllegalArgumentException("The waiting-lobby spawn cannot be set in the active match worlds.");
+        }
+        plugin.getConfig().set("waiting-lobby-spawn.world", location.getWorld().getName());
+        plugin.getConfig().set("waiting-lobby-spawn.x", location.getX());
+        plugin.getConfig().set("waiting-lobby-spawn.y", location.getY());
+        plugin.getConfig().set("waiting-lobby-spawn.z", location.getZ());
+        plugin.getConfig().set("waiting-lobby-spawn.yaw", location.getYaw());
+        plugin.getConfig().set("waiting-lobby-spawn.pitch", location.getPitch());
+        plugin.saveConfig();
+        location.getWorld().setSpawnLocation(location.getBlockX(), location.getBlockY(), location.getBlockZ());
+    }
+
+    public World createWorld(String worldName, String requestedType) {
+        validateWorldName(worldName);
+        String normalizedType = requestedType.toLowerCase(Locale.ROOT);
+        if (!normalizedType.equals("void") && !normalizedType.equals("normal")) {
+            throw new IllegalArgumentException("World type must be void or normal.");
+        }
+        if (isReservedName(worldName)) {
+            throw new IllegalArgumentException("That world name is reserved for the active match or waiting lobby.");
+        }
+
+        boolean voidWorld = normalizedType.equals("void");
+        World world = Bukkit.getWorld(worldName);
+        boolean savedAsVoid = isConfiguredVoidWorld(worldName);
+        if (world == null && Files.isDirectory(resolveWorldFolder(worldName)) && savedAsVoid && !voidWorld) {
+            throw new IllegalArgumentException("The saved world already uses a different generator type.");
+        }
+        if (world != null) {
+            boolean currentlyVoid = world.getGenerator() instanceof VoidChunkGenerator;
+            if (currentlyVoid != voidWorld) {
+                throw new IllegalArgumentException("The loaded world already uses a different generator type.");
+            }
+        } else {
+            WorldCreator creator = new WorldCreator(worldName)
+                    .environment(World.Environment.NORMAL)
+                    .type(voidWorld ? WorldType.FLAT : WorldType.NORMAL);
+            if (voidWorld) creator.generator(new VoidChunkGenerator());
+            world = creator.createWorld();
+            if (world == null) throw new IllegalStateException("Bukkit could not create or load that world.");
+        }
+        if (voidWorld) prepareVoidWorld(world);
+        recordVoidWorld(worldName, voidWorld);
+        return world;
+    }
+
+    public World loadExistingWorld(String worldName) {
+        validateWorldName(worldName);
+        World world = Bukkit.getWorld(worldName);
+        boolean voidWorld = isConfiguredVoidWorld(worldName);
+        if (world != null) {
+            if (voidWorld && !(world.getGenerator() instanceof VoidChunkGenerator)) {
+                throw new IllegalStateException("The loaded world is missing its configured void generator.");
+            }
+            return world;
+        }
+        if (isActiveMatchName(worldName)) {
+            throw new IllegalArgumentException("That match world is not currently loaded.");
+        }
+        Path folder = resolveWorldFolder(worldName);
+        if (!Files.isDirectory(folder)) throw new IllegalArgumentException("No saved world has that name.");
+        WorldCreator creator = new WorldCreator(worldName);
+        if (voidWorld) {
+            creator.environment(World.Environment.NORMAL).type(WorldType.FLAT).generator(new VoidChunkGenerator());
+        }
+        world = creator.createWorld();
+        if (world == null) throw new IllegalStateException("Bukkit could not load that world.");
+        if (voidWorld) prepareVoidWorld(world);
+        return world;
+    }
+
+    public Location getSafeSpawnLocation(World world) {
+        if (world == null) throw new IllegalArgumentException("A world is required.");
+        if (world.getGenerator() instanceof VoidChunkGenerator) return centeredSpawn(world);
+
+        Location worldSpawn = world.getSpawnLocation();
+        int originX = worldSpawn.getBlockX();
+        int originZ = worldSpawn.getBlockZ();
+        for (int radius = 0; radius <= 1024; radius += 32) {
+            int diagonal = (int) (radius * 0.70710678118);
+            int[][] offsets = {
+                    {radius, 0}, {-radius, 0}, {0, radius}, {0, -radius},
+                    {diagonal, diagonal}, {-diagonal, diagonal},
+                    {diagonal, -diagonal}, {-diagonal, -diagonal}
+            };
+            for (int[] offset : offsets) {
+                Location safe = safeLocationAt(world, originX + offset[0], originZ + offset[1]);
+                if (safe != null) return safe;
+            }
+        }
+        throw new IllegalStateException("Could not find a safe land spawn in world '" + world.getName() + "'.");
+    }
+
+    public List<String> availableWorldNames() {
+        List<String> names = new ArrayList<>();
+        for (World world : Bukkit.getWorlds()) {
+            if (world.getName().matches(WORLD_NAME_PATTERN)) names.add(world.getName());
+        }
+        try (Stream<Path> folders = Files.list(worldContainer)) {
+            folders.filter(Files::isDirectory)
+                    .map(path -> path.getFileName().toString())
+                    .filter(name -> name.matches(WORLD_NAME_PATTERN))
+                    .filter(name -> !isActiveMatchName(name) || Bukkit.getWorld(name) != null)
+                    .forEach(names::add);
+        } catch (IOException exception) {
+            plugin.getLogger().log(Level.WARNING, "Could not list saved world folders for tab completion.", exception);
+        }
+        return names.stream().distinct().sorted(String.CASE_INSENSITIVE_ORDER).toList();
+    }
+
+    public CompletableFuture<World> resetGameWorlds() {
+        if (!Bukkit.isPrimaryThread()) {
+            return onMainThread(this::resetGameWorlds).thenCompose(future -> future);
+        }
+        if (initialization != null && !initialization.isDone()) {
+            return initialization.thenCompose(ignored ->
+                    onMainThread(this::resetGameWorlds).thenCompose(future -> future));
+        }
+        if (initialization == null) {
+            return CompletableFuture.failedFuture(new IllegalStateException("World manager has not initialized."));
+        }
+        if (initialization.isCompletedExceptionally()) return initialization;
+        if (!resetInProgress.compareAndSet(false, true)) {
+            return CompletableFuture.failedFuture(new IllegalStateException("A match-world reset is already running."));
+        }
+
+        List<String> oldWorldNames = currentGameWorldNames();
+        try {
+            teleportPlayersFrom(oldWorldNames);
+            unloadWorlds(oldWorldNames);
+            currentGameWorld = null;
+            currentNetherWorld = null;
+            currentEndWorld = null;
+        } catch (RuntimeException exception) {
+            resetInProgress.set(false);
+            return CompletableFuture.failedFuture(exception);
+        }
+
+        CompletableFuture<Void> deleteOldFolders = CompletableFuture.runAsync(
+                () -> deleteWorldFolders(oldWorldNames));
+        World newGameWorld;
+        try {
+            newGameWorld = createMatchGeneration();
+        } catch (RuntimeException exception) {
+            resetInProgress.set(false);
+            return CompletableFuture.failedFuture(exception);
+        }
+        return deleteOldFolders.thenApply(ignored -> newGameWorld)
+                .whenComplete((world, failure) -> resetInProgress.set(false));
+    }
+
+    public CompletableFuture<Void> deleteWorld(String worldName) {
+        validateWorldName(worldName);
+        if (isProtectedWorldName(worldName) || isReservedName(worldName)
+                || isWaitingLobbySpawnWorld(worldName)) {
+            throw new IllegalArgumentException("That world is protected and cannot be deleted.");
+        }
+        World world = Bukkit.getWorld(worldName);
+        if (world == null && !Files.isDirectory(resolveWorldFolder(worldName))) {
+            throw new IllegalArgumentException("No saved world has that name.");
+        }
+        String normalizedName = worldName.toLowerCase(Locale.ROOT);
+        if (!deletingWorlds.add(normalizedName)) {
+            throw new IllegalStateException("That world is already being deleted.");
+        }
+        if (world != null) {
+            try {
+                Location destination = getWaitingLobbySpawn();
+                for (Player player : List.copyOf(world.getPlayers())) {
+                    if (!player.teleport(destination)) {
+                        throw new IllegalStateException("Could not move all players out of that world.");
+                    }
+                }
+                if (!Bukkit.unloadWorld(world, false)) {
+                    throw new IllegalStateException("Bukkit could not unload that world.");
+                }
+            } catch (RuntimeException exception) {
+                deletingWorlds.remove(normalizedName);
+                throw exception;
+            }
+        }
+        return CompletableFuture.runAsync(() -> deleteWorldFolders(List.of(worldName)))
+                .thenCompose(ignored -> onMainThread(() -> {
+                    recordVoidWorld(worldName, false);
+                    return (Void) null;
+                }))
+                .whenComplete((ignored, failure) -> deletingWorlds.remove(normalizedName));
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPlayerPortal(PlayerPortalEvent event) {
+        World source = event.getFrom().getWorld();
+        World destination = null;
+        PlayerTeleportEvent.TeleportCause cause = event.getCause();
+        if (cause == PlayerTeleportEvent.TeleportCause.NETHER_PORTAL) {
+            if (source.equals(currentGameWorld)) destination = currentNetherWorld;
+            else if (source.equals(currentNetherWorld)) destination = currentGameWorld;
+        } else if (cause == PlayerTeleportEvent.TeleportCause.END_PORTAL) {
+            if (source.equals(currentGameWorld)) destination = currentEndWorld;
+            else if (source.equals(currentEndWorld)) destination = currentGameWorld;
+        }
+        if (destination == null) return;
+
+        Location proposed = event.getTo();
+        if (proposed == null) proposed = getSafeSpawnLocation(destination);
+        event.setTo(new Location(destination, proposed.getX(), proposed.getY(), proposed.getZ(),
+                proposed.getYaw(), proposed.getPitch()));
+    }
+
+    private World loadWaitingLobby() {
+        World world = new WorldCreator(WAITING_LOBBY)
+                .environment(World.Environment.NORMAL)
+                .type(WorldType.FLAT)
+                .generator(new VoidChunkGenerator())
+                .createWorld();
+        if (world == null) throw new IllegalStateException("Could not load or create waiting_lobby.");
+        waitingLobby = world;
+        prepareVoidWorld(world);
+        return world;
+    }
+
+    private void prepareVoidWorld(World world) {
+        boolean uninitialized = world.getBlockAt(0, 64, 0).getType().isAir();
+        if (uninitialized) {
+            for (int x = -2; x <= 2; x++) {
+                for (int z = -2; z <= 2; z++) {
+                    world.getBlockAt(x, 64, z).setType(Material.QUARTZ_BLOCK, false);
+                }
+            }
+            world.setSpawnLocation(0, 65, 0);
+        }
+        world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, false);
+        world.setGameRule(GameRule.DO_WEATHER_CYCLE, false);
+        world.setGameRule(GameRule.DO_MOB_SPAWNING, false);
+        world.setGameRule(GameRule.DO_FIRE_TICK, false);
+        world.setGameRule(GameRule.ANNOUNCE_ADVANCEMENTS, false);
+        world.setTime(6000);
+    }
+
+    private void teleportAndUnloadOrphanedGameWorlds() {
+        List<World> oldWorlds = Bukkit.getWorlds().stream()
+                .filter(world -> isActiveMatchName(world.getName()))
+                .toList();
+        List<String> oldNames = oldWorlds.stream().map(World::getName).toList();
+        teleportPlayersFrom(oldNames);
+        unloadWorlds(oldNames);
+    }
+
+    private void teleportPlayersFrom(List<String> worldNames) {
+        Location destination = getWaitingLobbySpawn();
+        if (worldNames.stream().anyMatch(name -> name.equalsIgnoreCase(destination.getWorld().getName()))) {
+            throw new IllegalStateException("The waiting-lobby spawn cannot be inside a match world being reset.");
+        }
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (worldNames.contains(player.getWorld().getName()) && !player.teleport(destination)) {
+                throw new IllegalStateException("Could not move all players to waiting_lobby before world cleanup.");
+            }
+        }
+    }
+
+    private void unloadWorlds(List<String> worldNames) {
+        for (String worldName : worldNames) {
+            World world = Bukkit.getWorld(worldName);
+            if (world != null && !Bukkit.unloadWorld(world, false)) {
+                throw new IllegalStateException("Could not unload old match world '" + worldName + "'.");
+            }
+        }
+    }
+
+    private World createMatchGeneration() {
+        long seed = new Random().nextLong();
+        String baseName = MATCH_PREFIX + nextMatchId();
+        World game = null;
+        World nether = null;
+        World end = null;
+        try {
+            game = createMatchWorld(baseName, World.Environment.NORMAL, WorldType.NORMAL, seed);
+            nether = createMatchWorld(baseName + "_nether", World.Environment.NETHER, WorldType.NORMAL, seed);
+            end = createMatchWorld(baseName + "_the_end", World.Environment.THE_END, WorldType.NORMAL, seed);
+            Location spawn = getSafeSpawnLocation(game);
+            game.setSpawnLocation(spawn.getBlockX(), spawn.getBlockY(), spawn.getBlockZ());
+            currentGameWorld = game;
+            currentNetherWorld = nether;
+            currentEndWorld = end;
+            return game;
+        } catch (RuntimeException exception) {
+            for (World created : new World[] {game, nether, end}) {
+                if (created != null) Bukkit.unloadWorld(created, false);
+            }
+            throw exception;
+        }
+    }
+
+    private World createMatchWorld(String name, World.Environment environment, WorldType type, long seed) {
+        World world = new WorldCreator(name).environment(environment).type(type).seed(seed).createWorld();
+        if (world == null) throw new IllegalStateException("Could not create match world '" + name + "'.");
+        return world;
+    }
+
+    private long nextMatchId() {
+        long now = System.currentTimeMillis() / 1000L;
+        return lastMatchId.updateAndGet(previous -> Math.max(now, previous + 1));
+    }
+
+    private List<String> currentGameWorldNames() {
+        List<String> names = new ArrayList<>(3);
+        if (currentGameWorld != null) names.add(currentGameWorld.getName());
+        if (currentNetherWorld != null) names.add(currentNetherWorld.getName());
+        if (currentEndWorld != null) names.add(currentEndWorld.getName());
+        return names;
+    }
+
+    private void deleteAllOldGameWorldFolders() {
+        try (Stream<Path> folders = Files.list(worldContainer)) {
+            List<String> names = folders.filter(Files::isDirectory)
+                    .map(path -> path.getFileName().toString())
+                    .filter(WorldManager::isActiveMatchName)
+                    .toList();
+            deleteWorldFolders(names);
+        } catch (IOException exception) {
+            throw new UncheckedIOException("Could not enumerate old match-world folders.", exception);
+        }
+    }
+
+    private void deleteWorldFolders(List<String> worldNames) {
+        for (String worldName : worldNames) {
+            Path folder = resolveWorldFolder(worldName);
+            if (!folder.startsWith(worldContainer) || folder.equals(worldContainer)) {
+                throw new IllegalArgumentException("Refusing to delete an unsafe world folder.");
+            }
+            if (!Files.exists(folder)) continue;
+            try (Stream<Path> paths = Files.walk(folder)) {
+                paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                    try {
+                        Files.deleteIfExists(path);
+                    } catch (IOException exception) {
+                        throw new UncheckedIOException("Could not delete world path " + path + ".", exception);
+                    }
+                });
+            } catch (IOException exception) {
+                throw new UncheckedIOException("Could not walk world folder " + folder + ".", exception);
+            }
+        }
+    }
+
+    private Location safeLocationAt(World world, int x, int z) {
+        Biome biome = world.getBiome(x, world.getMaxHeight() - 1, z);
+        if (world.getEnvironment() == World.Environment.NORMAL
+                && (biome.name().contains("OCEAN") || biome.name().contains("RIVER"))) return null;
+        int highest = world.getHighestBlockYAt(x, z);
+        int floor = Math.max(world.getMinHeight() + 1, highest - 64);
+        for (int y = highest; y >= floor; y--) {
+            Block ground = world.getBlockAt(x, y, z);
+            Block feet = world.getBlockAt(x, y + 1, z);
+            Block head = world.getBlockAt(x, y + 2, z);
+            if (!ground.getType().isSolid() || ground.isLiquid() || isHazardous(ground.getType())) continue;
+            if (!feet.isPassable() || feet.isLiquid() || !head.isPassable() || head.isLiquid()) continue;
+            return new Location(world, x + 0.5, y + 1.0, z + 0.5);
+        }
+        return null;
+    }
+
+    private boolean isHazardous(Material material) {
+        return switch (material) {
+            case LAVA, BEDROCK, MAGMA_BLOCK, CACTUS, FIRE, SOUL_FIRE, CAMPFIRE, SOUL_CAMPFIRE,
+                    POWDER_SNOW, SWEET_BERRY_BUSH, WITHER_ROSE, POINTED_DRIPSTONE -> true;
+            default -> false;
+        };
+    }
+
+    private boolean isWaitingLobbySpawnWorld(String worldName) {
+        String configuredName = plugin.getConfig().getString("waiting-lobby-spawn.world", WAITING_LOBBY);
+        return configuredName != null && configuredName.equalsIgnoreCase(worldName);
+    }
+
+    private boolean isConfiguredVoidWorld(String worldName) {
+        return plugin.getConfig().getStringList("void-worlds").stream()
+                .anyMatch(name -> name.equalsIgnoreCase(worldName));
+    }
+
+    private void recordVoidWorld(String worldName, boolean voidWorld) {
+        List<String> worlds = new ArrayList<>(plugin.getConfig().getStringList("void-worlds"));
+        boolean exists = worlds.stream().anyMatch(name -> name.equalsIgnoreCase(worldName));
+        boolean changed = false;
+        if (voidWorld && !exists) {
+            worlds.add(worldName);
+            changed = true;
+        } else if (!voidWorld && exists) {
+            worlds.removeIf(name -> name.equalsIgnoreCase(worldName));
+            changed = true;
+        }
+        if (changed) {
+            plugin.getConfig().set("void-worlds", worlds);
+            plugin.saveConfig();
+        }
+    }
+
+    private boolean isProtectedWorldName(String worldName) {
+        return PROTECTED_WORLDS.stream().anyMatch(name -> name.equalsIgnoreCase(worldName));
+    }
+
+    private boolean isReservedName(String worldName) {
+        return isProtectedWorldName(worldName) || isActiveMatchName(worldName);
+    }
+
+    private Path resolveWorldFolder(String worldName) {
+        validateWorldName(worldName);
+        Path folder = worldContainer.resolve(worldName).normalize();
+        if (!folder.startsWith(worldContainer) || folder.equals(worldContainer)) {
+            throw new IllegalArgumentException("Refusing an unsafe world name.");
+        }
+        return folder;
+    }
+
+    private static boolean isActiveMatchName(String worldName) {
+        return worldName.toLowerCase(Locale.ROOT).startsWith(MATCH_PREFIX);
+    }
+
+    private static void validateWorldName(String worldName) {
+        if (worldName == null || !worldName.matches(WORLD_NAME_PATTERN)) {
+            throw new IllegalArgumentException("World names may contain only letters, numbers, underscores, and hyphens.");
+        }
+    }
+
+    private static Location centeredSpawn(World world) {
+        Location spawn = world.getSpawnLocation();
+        return new Location(world, spawn.getBlockX() + 0.5, spawn.getY(), spawn.getBlockZ() + 0.5,
+                spawn.getYaw(), spawn.getPitch());
+    }
+
+    private <T> CompletableFuture<T> onMainThread(java.util.concurrent.Callable<T> operation) {
+        CompletableFuture<T> future = new CompletableFuture<>();
+        Runnable task = () -> {
+            try {
+                future.complete(operation.call());
+            } catch (Exception exception) {
+                future.completeExceptionally(exception);
+            }
+        };
+        if (Bukkit.isPrimaryThread()) task.run();
+        else if (!plugin.isEnabled()) {
+            future.completeExceptionally(new IllegalStateException("Plugin disabled before world operation completed."));
+        } else Bukkit.getScheduler().runTask(plugin, task);
+        return future;
+    }
+}

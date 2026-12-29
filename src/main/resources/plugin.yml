@@ -1,8 +1,17 @@
 name: VoiceNation-Manhunt
-version: '1.0.2'
+version: '1.5.0'
 main: com.voicenation.manhunt.VoiceNationManhunt
 api-version: '1.21'
 load: POSTWORLD
 softdepend: [PlaceholderAPI, TAB]
 authors: [VoiceNation]
-description: Playtime and proxy integration for VoiceNation
+description: Playtime, world management, and proxy infrastructure for VoiceNation
+commands:
+  world:
+    description: Manage temporary and match worlds
+    usage: /world <create|tp|list|setspawn|resetgame|delete>
+    permission: voicenation.manhunt.admin
+permissions:
+  voicenation.manhunt.admin:
+    description: Allows managing temporary and match worlds
+    default: op

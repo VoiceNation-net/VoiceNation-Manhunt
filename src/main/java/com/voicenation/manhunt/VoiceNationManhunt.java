@@ -1,5 +1,6 @@
 package com.voicenation.manhunt;
 
+import com.voicenation.manhunt.commands.WorldCommand;
 import com.voicenation.manhunt.database.DatabaseManager;
 import com.voicenation.manhunt.expansions.ManhuntExpansion;
 import com.voicenation.manhunt.integrations.PlaytimeCache;
@@ -8,6 +9,7 @@ import me.clip.placeholderapi.PlaceholderAPI;
 import org.bukkit.Bukkit;
 import org.bukkit.Statistic;
 import org.bukkit.entity.Player;
+import org.bukkit.command.PluginCommand;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
@@ -29,6 +31,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
+import java.util.Objects;
 
 public final class VoiceNationManhunt extends JavaPlugin implements Listener, PluginMessageListener {
     private static final String CORE_CHANNEL = "voicenation:main";
@@ -39,6 +42,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     private final Set<CompletableFuture<Void>> pendingPlaytimeWrites = ConcurrentHashMap.newKeySet();
     private DatabaseManager database;
     private PlaytimeCache playtimeCache;
+    private WorldManager worldManager;
     private ManhuntExpansion expansion;
     private TabHook tabHook;
     private BukkitTask playtimeSyncTask;
@@ -46,10 +50,21 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        worldManager = new WorldManager(this);
+        worldManager.initialize().whenComplete((world, failure) -> {
+            if (failure != null) {
+                getLogger().log(Level.SEVERE, "Could not initialize Manhunt worlds.", failure);
+                Bukkit.getScheduler().runTask(this, () -> Bukkit.getPluginManager().disablePlugin(this));
+            }
+        });
         database = new DatabaseManager(this);
         playtimeCache = new PlaytimeCache(this, database);
 
         getServer().getPluginManager().registerEvents(this, this);
+        PluginCommand worldCommand = Objects.requireNonNull(getCommand("world"), "Missing /world in plugin.yml.");
+        WorldCommand worldExecutor = new WorldCommand(this, worldManager);
+        worldCommand.setExecutor(worldExecutor);
+        worldCommand.setTabCompleter(worldExecutor);
         getServer().getMessenger().registerOutgoingPluginChannel(this, BUNGEE_CHANNEL);
         getServer().getMessenger().registerOutgoingPluginChannel(this, CORE_CHANNEL);
         getServer().getMessenger().registerIncomingPluginChannel(this, CORE_CHANNEL, this);
