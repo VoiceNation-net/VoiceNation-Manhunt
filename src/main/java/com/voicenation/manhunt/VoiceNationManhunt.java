@@ -8,6 +8,7 @@ import com.voicenation.manhunt.integrations.TabHook;
 import me.clip.placeholderapi.PlaceholderAPI;
 import org.bukkit.Bukkit;
 import org.bukkit.Statistic;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.generator.ChunkGenerator;
@@ -47,6 +48,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     private ManhuntExpansion expansion;
     private TabHook tabHook;
     private BukkitTask playtimeSyncTask;
+    private CompletableFuture<World> worldInitialization;
 
     @Override
     public ChunkGenerator getDefaultWorldGenerator(String worldName, String id) {
@@ -63,12 +65,16 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     public void onEnable() {
         saveDefaultConfig();
         worldManager = new WorldManager(this);
-        worldManager.initialize().whenComplete((world, failure) -> {
+        worldInitialization = new CompletableFuture<>();
+        Bukkit.getScheduler().runTaskLater(this, () -> worldManager.initialize().whenComplete((world, failure) -> {
             if (failure != null) {
                 getLogger().log(Level.SEVERE, "Could not initialize Manhunt worlds.", failure);
+                worldInitialization.completeExceptionally(failure);
                 Bukkit.getScheduler().runTask(this, () -> Bukkit.getPluginManager().disablePlugin(this));
+                return;
             }
-        });
+            worldInitialization.complete(world);
+        }), 1L);
         database = new DatabaseManager(this);
         playtimeCache = new PlaytimeCache(this, database);
 
@@ -126,9 +132,14 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
-        if (!player.teleport(worldManager.getWaitingLobbySpawn())) {
-            getLogger().warning("Could not teleport " + player.getName() + " to the waiting lobby on join.");
-        }
+        worldInitialization.whenComplete((world, failure) -> {
+            if (failure != null || !isEnabled()) return;
+            Bukkit.getScheduler().runTask(this, () -> {
+                if (player.isOnline() && !player.teleport(worldManager.getWaitingLobbySpawn())) {
+                    getLogger().warning("Could not teleport " + player.getName() + " to the waiting lobby on join.");
+                }
+            });
+        });
         playtimeCache.refresh(player.getUniqueId());
         synchronizePlaytime(player);
     }

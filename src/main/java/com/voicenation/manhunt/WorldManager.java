@@ -7,6 +7,7 @@ import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.WorldCreator;
 import org.bukkit.WorldType;
+import org.bukkit.advancement.AdvancementProgress;
 import org.bukkit.block.Biome;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
@@ -15,6 +16,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.potion.PotionEffect;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.IOException;
@@ -94,6 +96,40 @@ public final class WorldManager implements Listener {
     public boolean isGameWorld(World world) {
         return world != null && (world.equals(currentGameWorld)
                 || world.equals(currentNetherWorld) || world.equals(currentEndWorld));
+    }
+
+    public void resetPlayerProgress(Player player) {
+        if (!Bukkit.isPrimaryThread()) {
+            throw new IllegalStateException("Player progress must be reset on the main thread.");
+        }
+        if (player == null) throw new IllegalArgumentException("A player is required.");
+
+        var advancements = Bukkit.advancementIterator();
+        while (advancements.hasNext()) {
+            AdvancementProgress progress = player.getAdvancementProgress(advancements.next());
+            for (String criterion : List.copyOf(progress.getAwardedCriteria())) {
+                progress.revokeCriteria(criterion);
+            }
+        }
+
+        player.undiscoverRecipes(List.copyOf(player.getDiscoveredRecipes()));
+        player.getInventory().clear();
+        player.getInventory().setArmorContents(null);
+        player.getInventory().setItemInOffHand(null);
+        player.setItemOnCursor(null);
+        player.getEnderChest().clear();
+        for (PotionEffect effect : List.copyOf(player.getActivePotionEffects())) {
+            player.removePotionEffect(effect.getType());
+        }
+        player.setFireTicks(0);
+        player.setExp(0f);
+        player.setLevel(0);
+        player.setTotalExperience(0);
+        player.setHealth(player.getMaxHealth());
+        player.setFoodLevel(20);
+        player.setSaturation(5f);
+        player.setExhaustion(0f);
+        player.setFallDistance(0f);
     }
 
     public World getWaitingLobby() {
@@ -281,6 +317,7 @@ public final class WorldManager implements Listener {
 
         List<String> oldWorldNames = currentGameWorldNames();
         try {
+            for (Player player : Bukkit.getOnlinePlayers()) resetPlayerProgress(player);
             teleportPlayersFrom(oldWorldNames);
             unloadWorlds(oldWorldNames);
             currentGameWorld = null;

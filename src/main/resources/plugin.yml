@@ -1,8 +1,8 @@
 name: VoiceNation-Manhunt
-version: '1.5.3'
+version: '1.5.4'
 main: com.voicenation.manhunt.VoiceNationManhunt
 api-version: '1.21'
-load: POSTWORLD
+load: STARTUP
 softdepend: [PlaceholderAPI, TAB]
 authors: [VoiceNation]
 description: Playtime, world management, and proxy infrastructure for VoiceNation
