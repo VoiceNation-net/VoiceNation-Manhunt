@@ -1,5 +1,5 @@
 name: VoiceNation-Manhunt
-version: '1.5.7'
+version: '1.5.8'
 main: com.voicenation.manhunt.VoiceNationManhunt
 api-version: '1.21'
 load: STARTUP
@@ -15,10 +15,17 @@ commands:
     description: Mark a waiting-lobby block as interactable
     usage: /interactable <x> <y> <z> or /interactable remove
     permission: voicenation.manhunt.admin
+  forcestart:
+    description: Start or shorten the waiting-lobby countdown
+    usage: /forcestart
+    permission: voicenation.manhunt.admin
 permissions:
   voicenation.manhunt.admin:
     description: Allows managing temporary and match worlds
     default: op
   voicenation.lobby.build:
     description: Allows building in the waiting lobby while in creative mode
+    default: false
+  voicenation.manhunt.vote:
+    description: Allows voting on the team ratio in private Manhunt rounds
     default: false

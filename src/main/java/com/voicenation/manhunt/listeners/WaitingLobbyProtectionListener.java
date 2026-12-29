@@ -7,6 +7,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
+import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
@@ -50,6 +51,8 @@ import org.bukkit.event.vehicle.VehicleDestroyEvent;
 import org.bukkit.event.weather.ThunderChangeEvent;
 import org.bukkit.event.weather.WeatherChangeEvent;
 import org.bukkit.event.world.ChunkLoadEvent;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.util.RayTraceResult;
 
@@ -61,10 +64,12 @@ public final class WaitingLobbyProtectionListener implements Listener {
 
     private final JavaPlugin plugin;
     private final WorldManager worldManager;
+    private final NamespacedKey lobbyHotbarKey;
 
     public WaitingLobbyProtectionListener(JavaPlugin plugin, WorldManager worldManager) {
         this.plugin = plugin;
         this.worldManager = worldManager;
+        this.lobbyHotbarKey = new NamespacedKey(plugin, "lobby_hotbar_item");
     }
 
     public void protectLoadedCushions() {
@@ -294,6 +299,7 @@ public final class WaitingLobbyProtectionListener implements Listener {
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = false)
     public void onLeftClickEarly(PlayerInteractEvent event) {
         Player player = event.getPlayer();
+        if (isLobbyHotbarItem(event.getItem())) return;
         if ((event.getAction() == Action.LEFT_CLICK_BLOCK || event.getAction() == Action.LEFT_CLICK_AIR)
                 && isWaitingLobby(player.getWorld()) && !canBuild(player)) {
             event.setCancelled(true);
@@ -303,6 +309,12 @@ public final class WaitingLobbyProtectionListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onInteract(PlayerInteractEvent event) {
         Player player = event.getPlayer();
+        if (isWaitingLobby(player.getWorld()) && isLobbyHotbarItem(event.getItem())
+                && (event.getAction() == Action.LEFT_CLICK_AIR || event.getAction() == Action.LEFT_CLICK_BLOCK
+                || event.getAction() == Action.RIGHT_CLICK_AIR || event.getAction() == Action.RIGHT_CLICK_BLOCK)) {
+            event.setCancelled(false);
+            return;
+        }
         if (!isWaitingLobby(player.getWorld()) || canBuild(player)) return;
         if (event.getAction() == Action.RIGHT_CLICK_BLOCK && hasInteractableMarker(event.getClickedBlock())) {
             event.setCancelled(false);
@@ -498,5 +510,10 @@ public final class WaitingLobbyProtectionListener implements Listener {
 
     private boolean isWaitingLobby(World world) {
         return world != null && world.getName().equalsIgnoreCase(WAITING_LOBBY);
+    }
+
+    private boolean isLobbyHotbarItem(ItemStack item) {
+        return item != null && item.hasItemMeta()
+                && item.getItemMeta().getPersistentDataContainer().has(lobbyHotbarKey, PersistentDataType.STRING);
     }
 }

@@ -1,6 +1,7 @@
 package com.voicenation.manhunt.integrations;
 
 import org.bukkit.plugin.java.JavaPlugin;
+import com.voicenation.manhunt.managers.LobbyQueueManager;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -12,11 +13,14 @@ public final class TabHook implements AutoCloseable {
 
     private final JavaPlugin plugin;
     private final PlaytimeCache playtimeCache;
+    private final LobbyQueueManager lobbyQueueManager;
     private AutoCloseable registration;
 
-    public TabHook(JavaPlugin plugin, PlaytimeCache playtimeCache) {
+    public TabHook(JavaPlugin plugin, PlaytimeCache playtimeCache,
+                   LobbyQueueManager lobbyQueueManager) {
         this.plugin = plugin;
         this.playtimeCache = playtimeCache;
+        this.lobbyQueueManager = lobbyQueueManager;
     }
 
     public boolean register() {
@@ -25,7 +29,7 @@ public final class TabHook implements AutoCloseable {
         }
         if (!isTabApiAvailable()) return false;
         try {
-            registration = TabApiRegistration.register(plugin, playtimeCache);
+            registration = TabApiRegistration.register(plugin, playtimeCache, lobbyQueueManager);
             return registration != null;
         } catch (Throwable failure) {
             plugin.getLogger().log(Level.FINE,
@@ -75,7 +79,8 @@ public final class TabHook implements AutoCloseable {
             this.manager = manager;
         }
 
-        private static TabApiRegistration register(JavaPlugin plugin, PlaytimeCache playtimeCache) throws Throwable {
+        private static TabApiRegistration register(JavaPlugin plugin, PlaytimeCache playtimeCache,
+                                                  LobbyQueueManager lobbyQueueManager) throws Throwable {
             me.neznamy.tab.api.TabAPI api = me.neznamy.tab.api.TabAPI.getInstance();
             if (api == null) return null;
 
@@ -85,10 +90,11 @@ public final class TabHook implements AutoCloseable {
                         player -> formatPlaytime(playtimeCache.seconds(player.getUniqueId())));
                 registration.register("%voicenation_playtime_seconds%",
                         player -> Long.toString(playtimeCache.seconds(player.getUniqueId())));
-                registration.register("%voicenation_manhunt_role%", player -> "&eWaiting");
+                registration.register("%voicenation_manhunt_role%",
+                        player -> roleColor(lobbyQueueManager.rolePlaceholder(player.getUniqueId())));
                 registration.register("%voicenation_manhunt_time%", player -> "00:00");
                 registration.register("%voicenation_manhunt_alive%", player -> "0v0");
-                registration.register("%voicenation_manhunt_state%", player -> "Waiting");
+                registration.register("%voicenation_manhunt_state%", player -> lobbyQueueManager.statePlaceholder());
                 return registration;
             } catch (Throwable failure) {
                 registration.close();
@@ -99,6 +105,14 @@ public final class TabHook implements AutoCloseable {
         private void register(String identifier,
                               Function<me.neznamy.tab.api.TabPlayer, String> value) {
             placeholders.add(manager.registerPlayerPlaceholder(identifier, 1000, value));
+        }
+
+        private static String roleColor(String role) {
+            return switch (role) {
+                case "Speedrunner" -> "&aSpeedrunner";
+                case "Hunter" -> "&cHunter";
+                default -> "&eRandom";
+            };
         }
 
         @Override

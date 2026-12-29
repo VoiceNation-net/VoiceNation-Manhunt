@@ -1,12 +1,15 @@
 package com.voicenation.manhunt;
 
 import com.voicenation.manhunt.commands.InteractableCommand;
+import com.voicenation.manhunt.commands.ForceStartCommand;
 import com.voicenation.manhunt.commands.WorldCommand;
 import com.voicenation.manhunt.database.DatabaseManager;
 import com.voicenation.manhunt.expansions.ManhuntExpansion;
 import com.voicenation.manhunt.integrations.PlaytimeCache;
 import com.voicenation.manhunt.integrations.TabHook;
+import com.voicenation.manhunt.listeners.LobbyGuiListener;
 import com.voicenation.manhunt.listeners.WaitingLobbyProtectionListener;
+import com.voicenation.manhunt.managers.LobbyQueueManager;
 import me.clip.placeholderapi.PlaceholderAPI;
 import org.bukkit.Bukkit;
 import org.bukkit.Statistic;
@@ -48,7 +51,9 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     private DatabaseManager database;
     private PlaytimeCache playtimeCache;
     private WorldManager worldManager;
+    private LobbyQueueManager lobbyQueueManager;
     private WaitingLobbyProtectionListener protectionListener;
+    private LobbyGuiListener lobbyGuiListener;
     private ManhuntExpansion expansion;
     private TabHook tabHook;
     private BukkitTask playtimeSyncTask;
@@ -69,8 +74,11 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     public void onEnable() {
         saveDefaultConfig();
         worldManager = new WorldManager(this);
+        lobbyQueueManager = new LobbyQueueManager(this);
         protectionListener = new WaitingLobbyProtectionListener(this, worldManager);
         getServer().getPluginManager().registerEvents(protectionListener, this);
+        lobbyGuiListener = new LobbyGuiListener(this, lobbyQueueManager);
+        getServer().getPluginManager().registerEvents(lobbyGuiListener, this);
         worldInitialization = new CompletableFuture<>();
         Bukkit.getScheduler().runTask(this, () -> worldManager.initialize().whenComplete((world, failure) -> {
             if (failure != null) {
@@ -95,6 +103,9 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         InteractableCommand interactableExecutor = new InteractableCommand(this);
         interactableCommand.setExecutor(interactableExecutor);
         interactableCommand.setTabCompleter(interactableExecutor);
+        PluginCommand forceStartCommand = Objects.requireNonNull(
+                getCommand("forcestart"), "Missing /forcestart in plugin.yml.");
+        forceStartCommand.setExecutor(new ForceStartCommand(lobbyQueueManager));
         getServer().getMessenger().registerOutgoingPluginChannel(this, BUNGEE_CHANNEL);
         getServer().getMessenger().registerOutgoingPluginChannel(this, CORE_CHANNEL);
         getServer().getMessenger().registerIncomingPluginChannel(this, CORE_CHANNEL, this);
@@ -133,7 +144,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
 
     private void registerAvailableIntegrations() {
         if (expansion == null && Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
-            ManhuntExpansion candidate = new ManhuntExpansion(this, playtimeCache);
+            ManhuntExpansion candidate = new ManhuntExpansion(this, playtimeCache, lobbyQueueManager);
             if (candidate.register()) {
                 expansion = candidate;
             } else {
@@ -144,7 +155,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         boolean tabEnabled = Bukkit.getPluginManager().isPluginEnabled("TAB-Bridge")
                 || Bukkit.getPluginManager().isPluginEnabled("TAB");
         if (tabHook == null && tabEnabled) {
-            TabHook candidate = new TabHook(this, playtimeCache);
+            TabHook candidate = new TabHook(this, playtimeCache, lobbyQueueManager);
             if (candidate.register()) {
                 tabHook = candidate;
             } else {
@@ -157,6 +168,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     public void onDisable() {
         if (playtimeSyncTask != null) playtimeSyncTask.cancel();
         if (tabHook != null) tabHook.close();
+        if (lobbyQueueManager != null) lobbyQueueManager.shutdown();
         if (playtimeCache != null) playtimeCache.shutdown();
         if (expansion != null) expansion.unregister();
         getServer().getMessenger().unregisterIncomingPluginChannel(this, CORE_CHANNEL, this);
@@ -252,10 +264,21 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
             List<String> values = new ArrayList<>(argumentCount);
             for (int i = 0; i < argumentCount; i++) values.add(input.readUTF());
             if (input.available() != 0) throw new IOException("Unexpected trailing VoiceNation payload bytes.");
-            if (action.equals("PLAYTIME_REQUEST")) {
-                Bukkit.getScheduler().runTask(this, () -> {
+            switch (action) {
+                case "PLAYTIME_REQUEST" -> Bukkit.getScheduler().runTask(this, () -> {
                     if (isEnabled()) handlePlaytimeRequest(values);
                 });
+                case "PARTY_RESERVE_PRIVATE" -> Bukkit.getScheduler().runTask(this, () -> {
+                    if (!isEnabled()) return;
+                    lobbyQueueManager.handlePartyReservation(values);
+                    lobbyGuiListener.refreshOnlineHotbars();
+                });
+                case "PARTY_DATA_RESPONSE" -> Bukkit.getScheduler().runTask(this, () -> {
+                    if (!isEnabled()) return;
+                    lobbyQueueManager.handlePartyDataResponse(values);
+                    lobbyGuiListener.refreshOnlineHotbars();
+                });
+                default -> { }
             }
         } catch (IOException exception) {
             getLogger().log(Level.WARNING, "Received an invalid VoiceNation-Core message.", exception);

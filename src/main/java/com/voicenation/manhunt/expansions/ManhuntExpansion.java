@@ -1,6 +1,7 @@
 package com.voicenation.manhunt.expansions;
 
 import com.voicenation.manhunt.integrations.PlaytimeCache;
+import com.voicenation.manhunt.managers.LobbyQueueManager;
 import me.clip.placeholderapi.expansion.PlaceholderExpansion;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -8,10 +9,13 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class ManhuntExpansion extends PlaceholderExpansion {
     private final JavaPlugin plugin;
     private final PlaytimeCache playtimeCache;
+    private final LobbyQueueManager lobbyQueueManager;
 
-    public ManhuntExpansion(JavaPlugin plugin, PlaytimeCache playtimeCache) {
+    public ManhuntExpansion(JavaPlugin plugin, PlaytimeCache playtimeCache,
+                            LobbyQueueManager lobbyQueueManager) {
         this.plugin = plugin;
         this.playtimeCache = playtimeCache;
+        this.lobbyQueueManager = lobbyQueueManager;
     }
 
     @Override
@@ -40,10 +44,11 @@ public final class ManhuntExpansion extends PlaceholderExpansion {
         return switch (parameters.toLowerCase(java.util.Locale.ROOT)) {
             case "playtime" -> formatPlaytime(cachedPlaytime(player));
             case "playtime_seconds" -> Long.toString(cachedPlaytime(player));
-            case "manhunt_role" -> "<yellow>Waiting</yellow>";
+            case "manhunt_role" -> player == null || player.getUniqueId() == null
+                    ? "Random" : lobbyQueueManager.rolePlaceholder(player.getUniqueId());
             case "manhunt_time" -> "00:00";
             case "manhunt_alive" -> "0v0";
-            case "manhunt_state" -> "Waiting";
+            case "manhunt_state" -> lobbyQueueManager.statePlaceholder();
             default -> null;
         };
     }
