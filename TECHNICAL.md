@@ -1,4 +1,4 @@
-# VoiceNation-Manhunt 1.5.6
+# VoiceNation-Manhunt 1.5.7
 
 World-management and infrastructure plugin for Purpur, built with Java 25 and Gradle Kotlin DSL. It contains no match gameplay, queue, role-selection, or inventory-item logic.
 
@@ -15,7 +15,7 @@ World-management and infrastructure plugin for Purpur, built with Java 25 and Gr
 | `DatabaseManager` | HikariCP/MariaDB connection, playtime upserts, and asynchronous other-backend playtime queries. |
 | `PlaytimeCache` | Refreshes online players' other-backend playtime on join and every 60 seconds; adds the current backend's live statistic when read. |
 | `ManhuntExpansion` | PlaceholderAPI `voicenation` expansion for network playtime and scoreboard defaults. |
-| `TabHook` | Optional TAB playtime and scoreboard placeholders. |
+| `TabHook` | Optional local TAB API placeholders, isolated behind a class-presence check; TAB-Bridge uses PlaceholderAPI expansion placeholders. |
 
 Players are sent to the configured waiting-lobby spawn on join; join/quit also synchronize playtime. World creation, deletion, manual teleportation, and match resets otherwise occur only through `/world`.
 

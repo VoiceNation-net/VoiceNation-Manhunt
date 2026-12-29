@@ -1,62 +1,117 @@
 package com.voicenation.manhunt.integrations;
 
-import me.neznamy.tab.api.TabAPI;
-import me.neznamy.tab.api.TabPlayer;
-import me.neznamy.tab.api.placeholder.PlaceholderManager;
-import me.neznamy.tab.api.placeholder.PlayerPlaceholder;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 import java.util.logging.Level;
 
 public final class TabHook implements AutoCloseable {
+    private static final String TAB_API_CLASS = "me.neznamy.tab.api.TabAPI";
+
     private final JavaPlugin plugin;
     private final PlaytimeCache playtimeCache;
-    private final List<PlayerPlaceholder> placeholders = new ArrayList<>();
-    private PlaceholderManager manager;
+    private AutoCloseable registration;
 
     public TabHook(JavaPlugin plugin, PlaytimeCache playtimeCache) {
         this.plugin = plugin;
         this.playtimeCache = playtimeCache;
     }
 
-    public void register() {
-        if (manager != null) throw new IllegalStateException("Manhunt TAB placeholders are already registered.");
-        TabAPI api = TabAPI.getInstance();
-        if (api == null) throw new IllegalStateException("TAB is enabled but its API is unavailable.");
-        manager = api.getPlaceholderManager();
-        register("%voicenation_playtime%", player -> formatPlaytime(playtimeCache.seconds(player.getUniqueId())));
-        register("%voicenation_playtime_seconds%", player -> Long.toString(
-                playtimeCache.seconds(player.getUniqueId())));
-        register("%voicenation_manhunt_role%", player -> "&eWaiting");
-        register("%voicenation_manhunt_time%", player -> "00:00");
-        register("%voicenation_manhunt_alive%", player -> "0v0");
-        register("%voicenation_manhunt_state%", player -> "Waiting");
-    }
-
-    private void register(String identifier, java.util.function.Function<TabPlayer, String> value) {
-        placeholders.add(manager.registerPlayerPlaceholder(identifier, 1000, value));
-    }
-
-    private String formatPlaytime(long totalSeconds) {
-        long seconds = Math.max(0, totalSeconds);
-        return (seconds / 3600) + "h " + (seconds % 3600 / 60) + "m";
+    public boolean register() {
+        if (registration != null) {
+            throw new IllegalStateException("Manhunt TAB placeholders are already registered.");
+        }
+        if (!isTabApiAvailable()) return false;
+        try {
+            registration = TabApiRegistration.register(plugin, playtimeCache);
+            return registration != null;
+        } catch (Throwable failure) {
+            plugin.getLogger().log(Level.FINE,
+                    "TAB API is unavailable on this backend; TAB-Bridge will use PlaceholderAPI placeholders.",
+                    failure);
+            return false;
+        }
     }
 
     @Override
     public void close() {
-        if (manager != null) {
-            for (PlayerPlaceholder placeholder : placeholders) {
-                try {
-                    manager.unregisterPlaceholder(placeholder);
-                } catch (RuntimeException exception) {
-                    plugin.getLogger().log(Level.WARNING, "Could not unregister TAB placeholder "
-                            + placeholder.getIdentifier() + ".", exception);
-                }
+        AutoCloseable current = registration;
+        registration = null;
+        if (current == null || !isTabApiAvailable()) return;
+        try {
+            current.close();
+        } catch (Throwable failure) {
+            plugin.getLogger().log(Level.WARNING, "Could not unregister Manhunt TAB placeholders.", failure);
+        }
+    }
+
+    private boolean isTabApiAvailable() {
+        try {
+            Class.forName(TAB_API_CLASS, false, TabHook.class.getClassLoader());
+            return true;
+        } catch (Throwable failure) {
+            plugin.getLogger().log(Level.FINE,
+                    "TAB API is unavailable on this backend; TAB-Bridge will use PlaceholderAPI placeholders.",
+                    failure);
+            return false;
+        }
+    }
+
+    private static String formatPlaytime(long totalSeconds) {
+        long seconds = Math.max(0, totalSeconds);
+        return (seconds / 3600) + "h " + (seconds % 3600 / 60) + "m";
+    }
+
+    private static final class TabApiRegistration implements AutoCloseable {
+        private final JavaPlugin plugin;
+        private final me.neznamy.tab.api.placeholder.PlaceholderManager manager;
+        private final List<me.neznamy.tab.api.placeholder.PlayerPlaceholder> placeholders = new ArrayList<>();
+
+        private TabApiRegistration(JavaPlugin plugin,
+                                   me.neznamy.tab.api.placeholder.PlaceholderManager manager) {
+            this.plugin = plugin;
+            this.manager = manager;
+        }
+
+        private static TabApiRegistration register(JavaPlugin plugin, PlaytimeCache playtimeCache) throws Throwable {
+            me.neznamy.tab.api.TabAPI api = me.neznamy.tab.api.TabAPI.getInstance();
+            if (api == null) return null;
+
+            TabApiRegistration registration = new TabApiRegistration(plugin, api.getPlaceholderManager());
+            try {
+                registration.register("%voicenation_playtime%",
+                        player -> formatPlaytime(playtimeCache.seconds(player.getUniqueId())));
+                registration.register("%voicenation_playtime_seconds%",
+                        player -> Long.toString(playtimeCache.seconds(player.getUniqueId())));
+                registration.register("%voicenation_manhunt_role%", player -> "&eWaiting");
+                registration.register("%voicenation_manhunt_time%", player -> "00:00");
+                registration.register("%voicenation_manhunt_alive%", player -> "0v0");
+                registration.register("%voicenation_manhunt_state%", player -> "Waiting");
+                return registration;
+            } catch (Throwable failure) {
+                registration.close();
+                throw failure;
             }
         }
-        placeholders.clear();
-        manager = null;
+
+        private void register(String identifier,
+                              Function<me.neznamy.tab.api.TabPlayer, String> value) {
+            placeholders.add(manager.registerPlayerPlaceholder(identifier, 1000, value));
+        }
+
+        @Override
+        public void close() {
+            for (me.neznamy.tab.api.placeholder.PlayerPlaceholder placeholder : placeholders) {
+                try {
+                    manager.unregisterPlaceholder(placeholder);
+                } catch (Throwable failure) {
+                    plugin.getLogger().log(Level.WARNING, "Could not unregister TAB placeholder "
+                            + placeholder.getIdentifier() + ".", failure);
+                }
+            }
+            placeholders.clear();
+        }
     }
 }

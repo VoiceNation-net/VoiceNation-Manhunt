@@ -99,13 +99,21 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         getServer().getMessenger().registerOutgoingPluginChannel(this, CORE_CHANNEL);
         getServer().getMessenger().registerIncomingPluginChannel(this, CORE_CHANNEL, this);
 
-        playtimeSyncTask = getServer().getScheduler().runTaskTimer(this,
-                () -> Bukkit.getOnlinePlayers().forEach(this::synchronizePlaytime),
-                PLAYTIME_SYNC_INTERVAL_TICKS, PLAYTIME_SYNC_INTERVAL_TICKS);
         database.start().whenComplete((ignored, failure) -> {
             if (failure != null) {
                 getLogger().log(Level.SEVERE, "Could not connect to the VoiceNation database.", failure);
-                Bukkit.getScheduler().runTask(this, () -> Bukkit.getPluginManager().disablePlugin(this));
+                if (isEnabled()) {
+                    Bukkit.getScheduler().runTask(this, () -> Bukkit.getPluginManager().disablePlugin(this));
+                }
+                return;
+            }
+            if (isEnabled()) {
+                Bukkit.getScheduler().runTask(this, () -> {
+                    if (!isEnabled()) return;
+                    playtimeSyncTask = getServer().getScheduler().runTaskTimer(this,
+                            () -> Bukkit.getOnlinePlayers().forEach(this::synchronizePlaytime),
+                            PLAYTIME_SYNC_INTERVAL_TICKS, PLAYTIME_SYNC_INTERVAL_TICKS);
+                });
             }
         });
 
@@ -137,12 +145,10 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
                 || Bukkit.getPluginManager().isPluginEnabled("TAB");
         if (tabHook == null && tabEnabled) {
             TabHook candidate = new TabHook(this, playtimeCache);
-            try {
-                candidate.register();
+            if (candidate.register()) {
                 tabHook = candidate;
-            } catch (RuntimeException exception) {
+            } else {
                 candidate.close();
-                getLogger().log(Level.WARNING, "Could not register Manhunt TAB placeholders.", exception);
             }
         }
     }
