@@ -17,17 +17,48 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.logging.Level;
 
 public final class LobbyQueueManager {
     public enum LobbyState { WAITING, STARTING }
+    public enum MatchMode { PUBLIC, PRIVATE_PARTY, PARTY_BATTLE }
+
+    public enum RatioOption {
+        ONE_V_X("1vX", 1, 0),
+        TEN_NINETY("10:90", 0, 10),
+        TWENTY_EIGHTY("20:80", 0, 20),
+        THIRTY_SEVENTY("30:70", 0, 30),
+        FORTY_SIXTY("40:60", 0, 40),
+        FIFTY_FIFTY("50:50", 0, 50),
+        TWO_V_X("2vX", 2, 0);
+
+        private final String label;
+        private final int fixedSpeedrunnerCount;
+        private final int speedrunnerPercent;
+
+        RatioOption(String label, int fixedSpeedrunnerCount, int speedrunnerPercent) {
+            this.label = label;
+            this.fixedSpeedrunnerCount = fixedSpeedrunnerCount;
+            this.speedrunnerPercent = speedrunnerPercent;
+        }
+
+        public String label() {
+            return label;
+        }
+
+        private int speedrunnerCount(int playerCount) {
+            if (playerCount <= 1) return playerCount;
+            int count = fixedSpeedrunnerCount > 0
+                    ? fixedSpeedrunnerCount
+                    : (int) Math.round(playerCount * (speedrunnerPercent / 100.0));
+            return Math.max(1, Math.min(playerCount - 1, count));
+        }
+    }
+
     public enum RoleChoice {
         SPEEDRUNNER("Speedrunner"),
         HUNTER("Hunter"),
@@ -44,10 +75,11 @@ public final class LobbyQueueManager {
         }
     }
 
-    public record RatioVoteSummary(String option, Map<String, Integer> counts) {}
+    public record RatioVoteSummary(RatioOption option, Map<RatioOption, Integer> counts) {}
 
     private record PrivateParty(UUID partyId, UUID leaderId) {}
-    private record RoleAssignments(List<Player> speedrunners, List<Player> hunters, String ratio) {}
+    private record RoleAssignments(List<Player> speedrunners, List<Player> hunters, RatioOption ratio) {}
+    private record ExperienceSnapshot(int level, float progress) {}
 
     private static final String CORE_CHANNEL = "voicenation:main";
     private static final String WAITING_LOBBY = "waiting_lobby";
@@ -56,28 +88,32 @@ public final class LobbyQueueManager {
     private static final String PREFIX =
             "<gradient:#E03CE0:#FF55FF><bold>VoiceNation</bold></gradient> <dark_gray>┃ <gray>";
     private static final MiniMessage MINI_MESSAGE = MiniMessage.miniMessage();
-    private static final int[] ANNOUNCEMENT_SECONDS = {60, 30, 15, 10, 5, 4, 3, 2, 1};
+    private static final int DEFAULT_COUNTDOWN_SECONDS = 60;
+    private static final int MAX_COUNTDOWN_SECONDS = 180;
+    private static final RatioOption DEFAULT_RATIO = RatioOption.THIRTY_SEVENTY;
+    private static final int[] ANNOUNCEMENT_SECONDS = {30, 10, 5, 3, 2, 1};
 
     private final JavaPlugin plugin;
     private final Map<UUID, Long> queueOrder = new LinkedHashMap<>();
     private final Map<UUID, RoleChoice> rolePreferences = new ConcurrentHashMap<>();
-    private final Map<UUID, String> ratioVotes = new HashMap<>();
+    private final Map<UUID, RatioOption> ratioVotes = new HashMap<>();
     private final Map<UUID, UUID> partyLeadersByMember = new HashMap<>();
     private final Map<UUID, Long> lastPartyDataRequest = new HashMap<>();
-    private final Map<UUID, Integer> savedExperienceLevels = new HashMap<>();
-    private final List<String> availableRatios;
+    private final Map<UUID, ExperienceSnapshot> savedExperience = new HashMap<>();
+    private final List<RatioOption> ratioOptions = List.of(RatioOption.values());
     private final long countdownIntervalTicks;
     private long nextJoinOrder;
     private volatile LobbyState state = LobbyState.WAITING;
+    private MatchMode matchMode = MatchMode.PUBLIC;
     private PrivateParty privateParty;
     private int secondsRemaining;
+    private int maxCountdown;
     private boolean manualCountdown;
     private boolean suppressAutomaticRestart;
     private BukkitTask countdownTask;
 
     public LobbyQueueManager(JavaPlugin plugin) {
         this.plugin = plugin;
-        availableRatios = loadAvailableRatios();
         countdownIntervalTicks = 20L;
     }
 
@@ -87,6 +123,14 @@ public final class LobbyQueueManager {
 
     public String statePlaceholder() {
         return state == LobbyState.STARTING ? "Starting" : "Waiting";
+    }
+
+    public MatchMode matchMode() {
+        return matchMode;
+    }
+
+    public int secondsRemaining() {
+        return secondsRemaining;
     }
 
     public String rolePlaceholder(UUID playerId) {
@@ -129,11 +173,12 @@ public final class LobbyQueueManager {
     }
 
     private int countdownSeconds() {
-        return Math.max(1, Math.min(32767, plugin.getConfig().getInt("lobby-countdown-seconds", 60)));
+        return Math.max(1, Math.min(DEFAULT_COUNTDOWN_SECONDS,
+                plugin.getConfig().getInt("lobby-countdown-seconds", DEFAULT_COUNTDOWN_SECONDS)));
     }
 
     public boolean isPrivateRound() {
-        return privateParty != null;
+        return matchMode == MatchMode.PRIVATE_PARTY;
     }
 
     public boolean isPartyLeader(Player player) {
@@ -147,21 +192,22 @@ public final class LobbyQueueManager {
 
     public boolean canVoteRatio(Player player) {
         UUID playerId = player.getUniqueId();
-        return isPrivateRound() && player.hasPermission(VOTE_PERMISSION)
-                && isEligible(player) && queueOrder.containsKey(playerId)
-                && isMemberOfReservedParty(playerId);
+        if (!isEligible(player) || !queueOrder.containsKey(playerId)) return false;
+        if (matchMode == MatchMode.PUBLIC) return true;
+        return matchMode == MatchMode.PRIVATE_PARTY
+                && (player.hasPermission(VOTE_PERMISSION) || isMemberOfReservedParty(playerId));
     }
 
-    public List<String> availableRatios() {
-        return availableRatios;
+    public List<RatioOption> ratioOptions() {
+        return ratioOptions;
     }
 
-    public String ratioVoteFor(UUID playerId) {
+    public RatioOption ratioVoteFor(UUID playerId) {
         return ratioVotes.get(playerId);
     }
 
     public RatioVoteSummary ratioVoteSummary() {
-        Map<String, Integer> counts = ratioVoteCounts();
+        Map<RatioOption, Integer> counts = ratioVoteCounts();
         return new RatioVoteSummary(resolveDisplayedRatio(counts), Map.copyOf(counts));
     }
 
@@ -170,15 +216,14 @@ public final class LobbyQueueManager {
         rolePreferences.put(player.getUniqueId(), choice);
     }
 
-    public boolean castRatioVote(Player player, String option) {
-        String normalized = normalizeRatio(option);
-        if (!canVoteRatio(player) || normalized == null || !availableRatios.contains(normalized)) return false;
-        ratioVotes.put(player.getUniqueId(), normalized);
+    public boolean castRatioVote(Player player, RatioOption option) {
+        if (!canVoteRatio(player) || option == null || !ratioOptions.contains(option)) return false;
+        ratioVotes.put(player.getUniqueId(), option);
         return true;
     }
 
     public void shutdown() {
-        if (state == LobbyState.STARTING) stopCountdown(false);
+        if (state == LobbyState.STARTING) stopCountdown();
         else if (countdownTask != null) {
             countdownTask.cancel();
             countdownTask = null;
@@ -198,7 +243,7 @@ public final class LobbyQueueManager {
             }
             queueOrder.put(player.getUniqueId(), nextJoinOrder++);
         }
-        if (state == LobbyState.STARTING) saveExperienceLevel(player);
+        if (state == LobbyState.STARTING) saveExperience(player);
         updateQueueState();
     }
 
@@ -258,13 +303,17 @@ public final class LobbyQueueManager {
                 partyLeadersByMember.replaceAll((memberId, currentLeader) ->
                         currentLeader.equals(previousLeader) ? leaderId : currentLeader);
             }
+            if (matchMode != MatchMode.PRIVATE_PARTY) ratioVotes.clear();
             privateParty = new PrivateParty(partyId, leaderId);
-            if (state == LobbyState.STARTING && !manualCountdown) cancelCountdown(false);
+            matchMode = MatchMode.PRIVATE_PARTY;
+            if (state == LobbyState.STARTING && !manualCountdown) cancelCountdown();
             return;
         }
 
         if (privateParty != null && privateParty.partyId().equals(partyId)) {
             privateParty = null;
+            matchMode = MatchMode.PUBLIC;
+            ratioVotes.clear();
             suppressAutomaticRestart = false;
             updateQueueState();
         }
@@ -336,6 +385,7 @@ public final class LobbyQueueManager {
                 tell(requester, "Only a party leader or Manhunt admin can start this round.");
                 return false;
             }
+
             if (!requester.getWorld().getName().equalsIgnoreCase(WAITING_LOBBY)) {
                 tell(requester, "You must be in waiting_lobby to start this round.");
                 return false;
@@ -350,7 +400,7 @@ public final class LobbyQueueManager {
             if (secondsRemaining > 5) {
                 secondsRemaining = 5;
                 updateCountdownHud();
-                announceCountdown(secondsRemaining);
+                announceIfMilestone(secondsRemaining);
             }
             return true;
         }
@@ -367,18 +417,47 @@ public final class LobbyQueueManager {
         return true;
     }
 
+    public boolean extendCountdown(Player requester) {
+        if (!isAuthorizedController(requester)) {
+            tell(requester, "Only a party leader or Manhunt admin can extend the countdown.");
+            return false;
+        }
+        if (!requester.getWorld().getName().equalsIgnoreCase(WAITING_LOBBY)) {
+            tell(requester, "You must be in waiting_lobby to extend the countdown.");
+            return false;
+        }
+        if (state != LobbyState.STARTING) {
+            tell(requester, "There is no active countdown to extend.");
+            return false;
+        }
+        int previous = secondsRemaining;
+        secondsRemaining = Math.min(MAX_COUNTDOWN_SECONDS, secondsRemaining + 15);
+        if (secondsRemaining == previous) {
+            tell(requester, "The countdown is already at its 180-second maximum.");
+            return false;
+        }
+        maxCountdown = Math.min(MAX_COUNTDOWN_SECONDS, maxCountdown + secondsRemaining - previous);
+        updateCountdownHud();
+        announceIfMilestone(secondsRemaining);
+        return true;
+    }
+
+    public boolean isAuthorizedController(Player player) {
+        return player.hasPermission(ADMIN_PERMISSION) || isPartyLeader(player);
+    }
+
     public String currentRatioLabel() {
-        return ratioVoteSummary().option();
+        return ratioVoteSummary().option().label();
     }
 
     private void updateQueueState() {
         int count = playerCount();
         if (count < minPlayers()) {
-            if (state == LobbyState.STARTING) cancelCountdown(true);
+            if (state == LobbyState.STARTING) cancelCountdown();
             suppressAutomaticRestart = false;
             return;
         }
-        if (!isPrivateRound() && !suppressAutomaticRestart && state == LobbyState.WAITING) {
+        if (matchMode == MatchMode.PUBLIC && !suppressAutomaticRestart && state == LobbyState.WAITING) {
             beginCountdown(countdownSeconds(), false);
         }
     }
@@ -387,10 +466,11 @@ public final class LobbyQueueManager {
         if (playerCount() < minPlayers()) return;
         state = LobbyState.STARTING;
         manualCountdown = manual;
-        secondsRemaining = Math.max(1, seconds);
-        savedExperienceLevels.clear();
-        for (Player player : lobbyWorldPlayers()) saveExperienceLevel(player);
-        announceCountdown(secondsRemaining);
+        secondsRemaining = Math.max(1, Math.min(MAX_COUNTDOWN_SECONDS, seconds));
+        maxCountdown = secondsRemaining;
+        savedExperience.clear();
+        for (Player player : participants()) saveExperience(player);
+        announceIfMilestone(secondsRemaining);
         updateCountdownHud();
         countdownTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickCountdown,
                 countdownIntervalTicks, countdownIntervalTicks);
@@ -399,11 +479,11 @@ public final class LobbyQueueManager {
     private void tickCountdown() {
         if (state != LobbyState.STARTING) return;
         if (playerCount() < minPlayers()) {
-            cancelCountdown(true);
+            cancelCountdown();
             return;
         }
         secondsRemaining--;
-        if (isAnnouncementSecond(secondsRemaining)) announceCountdown(secondsRemaining);
+        announceIfMilestone(secondsRemaining);
         updateCountdownHud();
         if (secondsRemaining <= 0) completeTestCountdown();
     }
@@ -415,6 +495,10 @@ public final class LobbyQueueManager {
         return false;
     }
 
+    private void announceIfMilestone(int seconds) {
+        if (isAnnouncementSecond(seconds)) announceCountdown(seconds);
+    }
+
     private void completeTestCountdown() {
         RoleAssignments assignments = assignRoles(participants());
         String runners = displayNames(assignments.speedrunners());
@@ -422,14 +506,14 @@ public final class LobbyQueueManager {
         broadcast("<#FF55FF>[Test Mode]</#FF55FF> Match would start now: "
                 + "<green>Speedrunner:</green> <white>" + runners + "</white>; "
                 + "<red>Hunter:</red> <white>" + hunters + "</white> "
-                + "<dark_gray>(" + assignments.ratio() + ")");
+                + "<dark_gray>(" + assignments.ratio().label() + ")");
         suppressAutomaticRestart = !isPrivateRound() && playerCount() >= minPlayers();
-        stopCountdown(false);
+        stopCountdown();
     }
 
     private RoleAssignments assignRoles(List<Player> players) {
-        String ratio = resolveFinalRatio();
-        int speedrunnerCount = speedrunnerCount(players.size(), ratio);
+        RatioOption ratio = resolveFinalRatio();
+        int speedrunnerCount = ratio.speedrunnerCount(players.size());
         List<Player> requestedSpeedrunners = new ArrayList<>();
         List<Player> requestedHunters = new ArrayList<>();
         List<Player> randomPlayers = new ArrayList<>();
@@ -462,94 +546,32 @@ public final class LobbyQueueManager {
         }
     }
 
-    private int speedrunnerCount(int players, String ratio) {
-        if (players <= 1) return players;
-        int count;
-        String normalized = normalizeRatio(ratio);
-        if (normalized != null && normalized.equalsIgnoreCase("1vX")) {
-            count = 1;
-        } else if (normalized != null && normalized.contains(":")) {
-            String[] parts = normalized.split(":");
-            count = (int) Math.round(players * (Integer.parseInt(parts[0]) / 100.0));
-        } else {
-            count = (int) Math.round(players * configuredDefaultRatio());
-        }
-        return Math.max(1, Math.min(players - 1, count));
+    private RatioOption resolveFinalRatio() {
+        return resolveDisplayedRatio(ratioVoteCounts());
     }
 
-    private String resolveFinalRatio() {
-        if (!isPrivateRound()) return defaultRatioLabel();
-        Map<String, Integer> counts = ratioVoteCounts();
+    private RatioOption resolveDisplayedRatio(Map<RatioOption, Integer> counts) {
         int highest = counts.values().stream().mapToInt(Integer::intValue).max().orElse(0);
-        if (highest == 0) return defaultRatioLabel();
-        List<String> tied = counts.entrySet().stream()
+        if (highest == 0) return DEFAULT_RATIO;
+        List<RatioOption> tied = counts.entrySet().stream()
                 .filter(entry -> entry.getValue() == highest)
                 .map(Map.Entry::getKey)
                 .toList();
-        return tied.get(ThreadLocalRandom.current().nextInt(tied.size()));
+        return tied.size() == 1 ? tied.getFirst() : DEFAULT_RATIO;
     }
 
-    private String resolveDisplayedRatio(Map<String, Integer> counts) {
-        int highest = counts.values().stream().mapToInt(Integer::intValue).max().orElse(0);
-        if (highest == 0) return defaultRatioLabel();
-        List<String> tied = counts.entrySet().stream()
-                .filter(entry -> entry.getValue() == highest)
-                .map(Map.Entry::getKey)
-                .toList();
-        String defaultRatio = defaultRatioLabel();
-        if (tied.contains(defaultRatio)) return defaultRatio;
-        return tied.getFirst();
-    }
-
-    private Map<String, Integer> ratioVoteCounts() {
-        Map<String, Integer> counts = new LinkedHashMap<>();
-        for (String ratio : availableRatios) counts.put(ratio, 0);
+    private Map<RatioOption, Integer> ratioVoteCounts() {
+        Map<RatioOption, Integer> counts = new LinkedHashMap<>();
+        for (RatioOption ratio : ratioOptions) counts.put(ratio, 0);
         Map<UUID, Player> eligibleVoters = new HashMap<>();
         for (Player player : participants()) eligibleVoters.put(player.getUniqueId(), player);
         ratioVotes.forEach((voter, ratio) -> {
             Player player = eligibleVoters.get(voter);
-            if (player != null && player.hasPermission(VOTE_PERMISSION) && counts.containsKey(ratio)) {
+            if (player != null && canVoteRatio(player) && counts.containsKey(ratio)) {
                 counts.computeIfPresent(ratio, (ignored, count) -> count + 1);
             }
         });
         return counts;
-    }
-
-    private String defaultRatioLabel() {
-        int speedrunnerPercent = (int) Math.round(configuredDefaultRatio() * 100.0);
-        speedrunnerPercent = Math.max(1, Math.min(99, speedrunnerPercent));
-        return speedrunnerPercent + ":" + (100 - speedrunnerPercent);
-    }
-
-    private double configuredDefaultRatio() {
-        double ratio = plugin.getConfig().getDouble("default-speedrunner-ratio", 0.30);
-        if (!Double.isFinite(ratio)) return 0.30;
-        return Math.max(0.01, Math.min(0.99, ratio));
-    }
-
-    private List<String> loadAvailableRatios() {
-        List<String> ratios = plugin.getConfig().getStringList("available-ratios").stream()
-                .map(this::normalizeRatio)
-                .filter(Objects::nonNull)
-                .distinct()
-                .toList();
-        return ratios.isEmpty() ? List.of("1vX", "20:80", "30:70", "50:50") : ratios;
-    }
-
-    private String normalizeRatio(String ratio) {
-        if (ratio == null) return null;
-        String value = ratio.trim().toUpperCase(Locale.ROOT);
-        if (value.equals("1VX")) return "1vX";
-        String[] parts = value.split(":");
-        if (parts.length != 2) return null;
-        try {
-            int speedrunners = Integer.parseInt(parts[0]);
-            int hunters = Integer.parseInt(parts[1]);
-            if (speedrunners < 1 || hunters < 1 || speedrunners + hunters != 100) return null;
-            return speedrunners + ":" + hunters;
-        } catch (NumberFormatException exception) {
-            return null;
-        }
     }
 
     private List<Player> lobbyWorldPlayers() {
@@ -574,39 +596,41 @@ public final class LobbyQueueManager {
     }
 
     private void updateCountdownHud() {
-        for (Player player : lobbyWorldPlayers()) {
-            saveExperienceLevel(player);
-            player.setLevel(Math.max(0, secondsRemaining));
-            player.sendActionBar(MINI_MESSAGE.deserialize("<yellow>Starting in <white>" + secondsRemaining
-                    + "s <dark_gray>┃ <white>" + playerCount() + "/" + maxPlayers()
-                    + " <dark_gray>┃ <gray>Role: <white>" + rolePlaceholder(player.getUniqueId())));
+        for (Player player : participants()) {
+            saveExperience(player);
+            player.setLevel(secondsRemaining);
+            player.setExp(Math.max(0f, Math.min(1f,
+                    secondsRemaining / (float) Math.max(1, maxCountdown))));
         }
     }
 
-    private void saveExperienceLevel(Player player) {
-        savedExperienceLevels.putIfAbsent(player.getUniqueId(), player.getLevel());
+    private void saveExperience(Player player) {
+        savedExperience.putIfAbsent(player.getUniqueId(),
+                new ExperienceSnapshot(player.getLevel(), player.getExp()));
     }
 
-    private void cancelCountdown(boolean notify) {
+    private void cancelCountdown() {
         if (state != LobbyState.STARTING) return;
-        stopCountdown(notify);
+        stopCountdown();
     }
 
-    private void stopCountdown(boolean notify) {
+    private void stopCountdown() {
         if (countdownTask != null) {
             countdownTask.cancel();
             countdownTask = null;
         }
         state = LobbyState.WAITING;
         secondsRemaining = 0;
+        maxCountdown = 0;
         manualCountdown = false;
-        for (Player player : lobbyWorldPlayers()) {
-            Integer savedLevel = savedExperienceLevels.remove(player.getUniqueId());
-            if (savedLevel != null) player.setLevel(savedLevel);
-            player.sendActionBar(MINI_MESSAGE.deserialize(""));
+        for (Map.Entry<UUID, ExperienceSnapshot> entry : savedExperience.entrySet()) {
+            Player player = Bukkit.getPlayer(entry.getKey());
+            if (player != null && player.isOnline()) {
+                player.setLevel(entry.getValue().level());
+                player.setExp(entry.getValue().progress());
+            }
         }
-        savedExperienceLevels.clear();
-        if (notify) broadcast("<gray>The countdown was cancelled because too few players remain.");
+        savedExperience.clear();
     }
 
     private void broadcast(String message) {
@@ -625,8 +649,11 @@ public final class LobbyQueueManager {
         if (countdownTask != null && state == LobbyState.STARTING) {
             Player player = Bukkit.getPlayer(playerId);
             if (player != null) {
-                Integer savedLevel = savedExperienceLevels.remove(playerId);
-                if (savedLevel != null) player.setLevel(savedLevel);
+                ExperienceSnapshot snapshot = savedExperience.remove(playerId);
+                if (snapshot != null) {
+                    player.setLevel(snapshot.level());
+                    player.setExp(snapshot.progress());
+                }
             }
         }
     }

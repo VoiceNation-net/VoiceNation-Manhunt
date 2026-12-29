@@ -210,10 +210,7 @@ public final class WaitingLobbyProtectionListener implements Listener {
     }
 
     private void protectDamage(EntityDamageEvent event) {
-        if (!isWaitingLobby(event.getEntity().getWorld())
-                || event.getCause() == EntityDamageEvent.DamageCause.KILL
-                || event.getCause() == EntityDamageEvent.DamageCause.VOID) return;
-        event.setCancelled(true);
+        if (isWaitingLobby(event.getEntity().getWorld())) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = false)
@@ -275,8 +272,7 @@ public final class WaitingLobbyProtectionListener implements Listener {
 
     @EventHandler
     public void onHunger(FoodLevelChangeEvent event) {
-        if (event.getEntity() instanceof Player player
-                && isWaitingLobby(player.getWorld()) && !canBuild(player)) {
+        if (event.getEntity() instanceof Player player && isWaitingLobby(player.getWorld())) {
             event.setFoodLevel(20);
             event.setCancelled(true);
         }
@@ -284,9 +280,7 @@ public final class WaitingLobbyProtectionListener implements Listener {
 
     @EventHandler
     public void onDrop(PlayerDropItemEvent event) {
-        if (isWaitingLobby(event.getPlayer().getWorld())) {
-            event.setCancelled(!canBuild(event.getPlayer()));
-        }
+        if (isWaitingLobby(event.getPlayer().getWorld())) event.setCancelled(true);
     }
 
     @EventHandler
@@ -438,7 +432,7 @@ public final class WaitingLobbyProtectionListener implements Listener {
         boolean admin = player.hasPermission(ADMIN_PERMISSION) || player.hasPermission(BUILD_PERMISSION);
         if (admin && (player.getGameMode() == GameMode.CREATIVE
                 || player.getGameMode() == GameMode.SPECTATOR)) return;
-        player.setGameMode(GameMode.ADVENTURE);
+        player.setGameMode(GameMode.SURVIVAL);
         player.setHealth(player.getMaxHealth());
         player.setFoodLevel(20);
         player.setSaturation(20.0f);

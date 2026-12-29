@@ -2,6 +2,7 @@ package com.voicenation.manhunt.listeners;
 
 import com.voicenation.manhunt.VoiceNationManhunt;
 import com.voicenation.manhunt.managers.LobbyQueueManager;
+import com.voicenation.manhunt.managers.LobbyQueueManager.RatioOption;
 import com.voicenation.manhunt.managers.LobbyQueueManager.RoleChoice;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -88,6 +89,7 @@ public final class LobbyGuiListener implements Listener {
         switch (itemAction) {
             case "roles" -> openRoleSelection(player);
             case "settings" -> openSettings(player);
+            case "ratios" -> openRatioVoting(player);
             case "hub" -> plugin.connectToHub(player);
             default -> { }
         }
@@ -100,8 +102,11 @@ public final class LobbyGuiListener implements Listener {
         event.setCancelled(true);
         if (event.getClickedInventory() != event.getView().getTopInventory()
                 || !isWaitingLobby(player)) return;
-        if (holder.menuType == MenuType.ROLES) handleRoleClick(player, event.getSlot());
-        else handleSettingsClick(player, event.getSlot());
+        switch (holder.menuType) {
+            case ROLES -> handleRoleClick(player, event.getSlot());
+            case SETTINGS -> handleSettingsClick(player, event.getSlot());
+            case RATIOS -> handleRatioClick(player, event.getSlot());
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
@@ -130,10 +135,12 @@ public final class LobbyGuiListener implements Listener {
                 List.of("<gray>Connect to the network lobby."), "hub"));
         if (queueManager.canOpenSettings(player)) {
             player.getInventory().setItem(4, hotbarItem(Material.EMERALD,
-                    "<green>Round settings and start</green>",
-                    List.of("<gray>Configure and start this round."), "settings"));
-        } else if (isHotbarItem(player.getInventory().getItem(4))) {
-            player.getInventory().setItem(4, null);
+                    "<green>Party controls</green>",
+                    List.of("<gray>Control the queue and team ratio."), "settings"));
+        } else {
+            player.getInventory().setItem(4, hotbarItem(Material.PAPER,
+                    "<aqua>Vote team ratio</aqua>",
+                    List.of("<gray>Choose the speedrunner-to-hunter ratio."), "ratios"));
         }
     }
 
@@ -179,20 +186,6 @@ public final class LobbyGuiListener implements Listener {
         setMenuItem(inventory, 15, Material.AMETHYST_SHARD, "<yellow>Random</yellow>",
                 List.of("<gray>Currently chosen: <white>" + queueManager.roleCount(RoleChoice.RANDOM),
                         "<gray>Click to leave your role to chance."));
-        if (queueManager.isPrivateRound()) {
-            LobbyQueueManager.RatioVoteSummary summary = queueManager.ratioVoteSummary();
-            List<String> ratios = queueManager.availableRatios();
-            for (int index = 0; index < ratios.size() && index < 4; index++) {
-                String ratio = ratios.get(index);
-                List<String> lore = new ArrayList<>();
-                lore.add("<gray>Current result: <white>" + summary.option());
-                lore.add("<gray>Votes: <white>" + summary.counts().getOrDefault(ratio, 0));
-                lore.add(queueManager.canVoteRatio(player)
-                        ? "<yellow>Click to vote."
-                        : "<dark_gray>Requires voicenation.manhunt.vote.");
-                setMenuItem(inventory, 21 + index, Material.PAPER, "<aqua>" + ratio + "</aqua>", lore);
-            }
-        }
         player.openInventory(inventory);
     }
 
@@ -200,38 +193,38 @@ public final class LobbyGuiListener implements Listener {
         if (!queueManager.canOpenSettings(player)) return;
         queueManager.requestPartyData(player);
         LobbyMenuHolder holder = new LobbyMenuHolder(MenuType.SETTINGS);
-        Inventory inventory = Bukkit.createInventory(holder, 27,
-                MINI_MESSAGE.deserialize("<green>Round settings"));
+        Inventory inventory = Bukkit.createInventory(holder, 27, MINI_MESSAGE.deserialize("<green>Party controls"));
         holder.inventory = inventory;
         fillMenu(inventory);
-        setMenuItem(inventory, 15, Material.EMERALD, "<green>Start now</green>",
-                List.of("<gray>Shorten the countdown to 5 seconds.",
+        setMenuItem(inventory, 11, Material.EMERALD, "<green>Start in 5 seconds</green>",
+                List.of("<gray>Shorten or start the countdown.",
                         "<gray>Requires at least " + queueManager.minPlayers() + " players."));
+        setMenuItem(inventory, 13, Material.CLOCK, "<yellow>Extend by 15 seconds</yellow>",
+                List.of("<gray>Current countdown: <white>" + queueManager.secondsRemaining() + "s",
+                        "<gray>Maximum countdown: <white>180s"));
+        setMenuItem(inventory, 15, Material.PAPER, "<aqua>Team ratio voting</aqua>",
+                List.of("<gray>Current result: <white>" + queueManager.currentRatioLabel(),
+                        "<gray>Open all seven ratio options."));
+        player.openInventory(inventory);
+    }
 
+    private void openRatioVoting(Player player) {
+        LobbyMenuHolder holder = new LobbyMenuHolder(MenuType.RATIOS);
+        Inventory inventory = Bukkit.createInventory(holder, 27, MINI_MESSAGE.deserialize("<aqua>Team ratio voting"));
+        holder.inventory = inventory;
+        fillMenu(inventory);
         LobbyQueueManager.RatioVoteSummary summary = queueManager.ratioVoteSummary();
-        List<String> ratios = queueManager.availableRatios();
-        for (int index = 0; index < ratios.size() && index < 4; index++) {
-            String ratio = ratios.get(index);
-            int votes = summary.counts().getOrDefault(ratio, 0);
+        List<RatioOption> options = queueManager.ratioOptions();
+        for (int index = 0; index < options.size(); index++) {
+            RatioOption option = options.get(index);
             List<String> lore = new ArrayList<>();
-            lore.add("<gray>Current result: <white>" + summary.option());
-            lore.add("<gray>Votes: <white>" + votes);
-            if (queueManager.canVoteRatio(player)) lore.add("<yellow>Click to vote.");
-            else if (!queueManager.isPrivateRound()) lore.add("<dark_gray>Voting is available in private rounds.");
-            else lore.add("<dark_gray>Requires voicenation.manhunt.vote.");
-            setMenuItem(inventory, 10 + index, Material.PAPER,
-                    "<aqua>" + ratio + "</aqua>", lore);
-        }
-
-        if (queueManager.isPartyLeader(player)) {
-            String privacyLabel = queueManager.isPrivateRound() ? "Make lobby public" : "Make lobby private";
-            setMenuItem(inventory, 22, queueManager.isPrivateRound() ? Material.LIME_DYE : Material.GRAY_DYE,
-                    "<yellow>" + privacyLabel + "</yellow>",
-                    List.of("<gray>Change your party's private-server reservation."));
-        } else {
-            setMenuItem(inventory, 22, Material.GRAY_DYE, "<gray>Lobby privacy</gray>",
-                    List.of("<gray>" + (queueManager.isPrivateRound() ? "Private" : "Public"),
-                            "<dark_gray>Only the party leader can change this."));
+            lore.add("<gray>Current result: <white>" + summary.option().label());
+            lore.add("<gray>Votes: <white>" + summary.counts().getOrDefault(option, 0));
+            RatioOption ownVote = queueManager.ratioVoteFor(player.getUniqueId());
+            if (option == ownVote) lore.add("<green>Your current vote.");
+            else if (queueManager.canVoteRatio(player)) lore.add("<yellow>Click to vote.");
+            else lore.add("<dark_gray>You cannot vote in this round.");
+            setMenuItem(inventory, 10 + index, Material.PAPER, "<aqua>" + option.label() + "</aqua>", lore);
         }
         player.openInventory(inventory);
     }
@@ -249,18 +242,10 @@ public final class LobbyGuiListener implements Listener {
             player.closeInventory();
             return;
         }
-        if (queueManager.isPrivateRound() && slot >= 21 && slot <= 24) {
-            int index = slot - 21;
-            List<String> ratios = queueManager.availableRatios();
-            if (index < ratios.size() && queueManager.castRatioVote(player, ratios.get(index))) {
-                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.0f);
-                openRoleSelection(player);
-            }
-        }
     }
 
     private void handleSettingsClick(Player player, int slot) {
-        if (slot == 15) {
+        if (slot == 11) {
             if (queueManager.startManually(player)) {
                 player.sendMessage(MINI_MESSAGE.deserialize(PREFIX
                         + "The countdown has been started or shortened to 5 seconds."));
@@ -269,22 +254,26 @@ public final class LobbyGuiListener implements Listener {
             }
             return;
         }
-        if (slot >= 10 && slot <= 13) {
-            int index = slot - 10;
-            List<String> ratios = queueManager.availableRatios();
-            if (index >= ratios.size()) return;
-            if (queueManager.castRatioVote(player, ratios.get(index))) {
+        if (slot == 13) {
+            if (queueManager.extendCountdown(player)) {
+                player.sendMessage(MINI_MESSAGE.deserialize(PREFIX + "The countdown was extended by 15 seconds."));
                 player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.0f);
                 openSettings(player);
             }
             return;
         }
-        if (slot == 22 && queueManager.isPartyLeader(player)) {
-            if (queueManager.togglePrivateMode(player)) {
-                player.sendMessage(MINI_MESSAGE.deserialize(PREFIX + "Your party privacy change was requested."));
-                player.closeInventory();
-            }
+        if (slot == 15) {
+            openRatioVoting(player);
         }
+    }
+
+    private void handleRatioClick(Player player, int slot) {
+        if (slot < 10 || slot > 16) return;
+        int index = slot - 10;
+        List<RatioOption> options = queueManager.ratioOptions();
+        if (index >= options.size() || !queueManager.castRatioVote(player, options.get(index))) return;
+        player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.0f);
+        openRatioVoting(player);
     }
 
     private void fillMenu(Inventory inventory) {
@@ -314,7 +303,7 @@ public final class LobbyGuiListener implements Listener {
         return world.getName().equalsIgnoreCase(WAITING_LOBBY);
     }
 
-    private enum MenuType { ROLES, SETTINGS }
+    private enum MenuType { ROLES, SETTINGS, RATIOS }
 
     private static final class LobbyMenuHolder implements InventoryHolder {
         private final MenuType menuType;

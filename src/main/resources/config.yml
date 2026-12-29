@@ -26,9 +26,3 @@ void-worlds: []
 min-players: 2
 max-players: 16
 lobby-countdown-seconds: 60
-default-speedrunner-ratio: 0.30
-available-ratios:
-  - "1vX"
-  - "20:80"
-  - "30:70"
-  - "50:50"
