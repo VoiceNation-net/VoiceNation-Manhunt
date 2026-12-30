@@ -108,6 +108,7 @@ public final class MatchManager {
         trackerCompassManager.clearMatchData();
         assignTeams(players);
         Location spawn = worldManager.getSafeSpawnLocation(gameWorld);
+        worldManager.markPlayersForReset(players.stream().map(Player::getUniqueId).toList());
         try {
             for (Player player : players) {
                 worldManager.resetPlayerProgress(player);
@@ -357,6 +358,7 @@ public final class MatchManager {
 
     private void releaseHunters() {
         if (gameState != GameState.WAITING_FOR_RUNNER) return;
+        worldManager.beginMatchWorlds();
         matchStartedAt = System.currentTimeMillis();
         if (matchSettings.headstart().seconds() <= 0) {
             releaseIntoIngame();
@@ -451,6 +453,7 @@ public final class MatchManager {
 
     private void resetAfterMatch() {
         resetTask = null;
+        worldManager.markPlayersForReset(teams.keySet());
         worldManager.resetGameWorlds().whenComplete((world, failure) -> Bukkit.getScheduler().runTask(plugin, () -> {
             if (failure != null) {
                 plugin.getLogger().log(Level.SEVERE, "Could not reset the Manhunt worlds after the match.", failure);

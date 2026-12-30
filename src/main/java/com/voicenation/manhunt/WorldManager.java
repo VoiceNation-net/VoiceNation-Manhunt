@@ -4,16 +4,20 @@ import org.bukkit.Bukkit;
 import org.bukkit.GameRule;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Statistic;
 import org.bukkit.World;
 import org.bukkit.WorldCreator;
 import org.bukkit.WorldType;
+import org.bukkit.attribute.Attribute;
 import org.bukkit.advancement.AdvancementProgress;
 import org.bukkit.block.Biome;
 import org.bukkit.block.Block;
+import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.potion.PotionEffect;
@@ -24,16 +28,19 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
 import java.util.stream.Stream;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class WorldManager implements Listener {
     private static final String MATCH_PREFIX = "manhunt_";
@@ -53,6 +60,7 @@ public final class WorldManager implements Listener {
     private final AtomicLong lastMatchId = new AtomicLong();
     private final AtomicBoolean resetInProgress = new AtomicBoolean();
     private final Set<String> deletingWorlds = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Set<UUID> pendingResetUuids = ConcurrentHashMap.newKeySet();
     private World waitingLobby;
     private volatile World currentGameWorld;
     private volatile World currentNetherWorld;
@@ -109,6 +117,37 @@ public final class WorldManager implements Listener {
         }
         if (player == null) throw new IllegalArgumentException("A player is required.");
 
+        player.setStatistic(Statistic.TIME_SINCE_REST, 0);
+        player.setStatistic(Statistic.TIME_SINCE_DEATH, 0);
+        for (Statistic statistic : Statistic.values()) {
+            switch (statistic.getType()) {
+                case UNTYPED -> player.setStatistic(statistic, 0);
+                case ITEM -> {
+                    for (Material material : Material.values()) {
+                        if (material.isItem() && !material.isLegacy()
+                                && player.getStatistic(statistic, material) > 0) {
+                            player.setStatistic(statistic, material, 0);
+                        }
+                    }
+                }
+                case BLOCK -> {
+                    for (Material material : Material.values()) {
+                        if (material.isBlock() && !material.isLegacy()
+                                && player.getStatistic(statistic, material) > 0) {
+                            player.setStatistic(statistic, material, 0);
+                        }
+                    }
+                }
+                case ENTITY -> {
+                    for (EntityType type : EntityType.values()) {
+                        if (type.isAlive() && player.getStatistic(statistic, type) > 0) {
+                            player.setStatistic(statistic, type, 0);
+                        }
+                    }
+                }
+            }
+        }
+
         var advancements = Bukkit.advancementIterator();
         while (advancements.hasNext()) {
             AdvancementProgress progress = player.getAdvancementProgress(advancements.next());
@@ -123,18 +162,59 @@ public final class WorldManager implements Listener {
         player.getInventory().setItemInOffHand(null);
         player.setItemOnCursor(null);
         player.getEnderChest().clear();
+        for (Material material : List.of(Material.ENDER_PEARL, Material.SHIELD, Material.CHORUS_FRUIT,
+                Material.WIND_CHARGE, Material.GOLDEN_APPLE, Material.ENCHANTED_GOLDEN_APPLE)) {
+            player.setCooldown(material, 0);
+        }
         for (PotionEffect effect : List.copyOf(player.getActivePotionEffects())) {
             player.removePotionEffect(effect.getType());
         }
+        player.setAbsorptionAmount(0.0);
         player.setFireTicks(0);
+        player.setFreezeTicks(0);
+        player.setRemainingAir(player.getMaximumAir());
+        player.setArrowsInBody(0);
+        player.setBeeStingerCooldown(0);
         player.setExp(0f);
         player.setLevel(0);
         player.setTotalExperience(0);
-        player.setHealth(player.getMaxHealth());
+        var maxHealth = player.getAttribute(Attribute.MAX_HEALTH);
+        player.setHealth(maxHealth == null ? player.getMaxHealth() : maxHealth.getValue());
         player.setFoodLevel(20);
         player.setSaturation(5f);
         player.setExhaustion(0f);
         player.setFallDistance(0f);
+        player.setNoDamageTicks(0);
+        player.setPortalCooldown(0);
+        player.setRespawnLocation(null, true);
+        player.leaveVehicle();
+        player.eject();
+        player.releaseLeftShoulderEntity();
+        player.releaseRightShoulderEntity();
+        pendingResetUuids.remove(player.getUniqueId());
+    }
+
+    public void markPlayersForReset(Collection<UUID> playerIds) {
+        if (!Bukkit.isPrimaryThread()) {
+            throw new IllegalStateException("Player reset tracking must be updated on the main thread.");
+        }
+        pendingResetUuids.addAll(playerIds);
+    }
+
+    public void beginMatchWorlds() {
+        if (!Bukkit.isPrimaryThread()) {
+            throw new IllegalStateException("Match worlds must be reset on the main thread.");
+        }
+        for (World world : new World[] {currentGameWorld, currentNetherWorld, currentEndWorld}) {
+            if (world == null) continue;
+            world.setTime(0L);
+            world.setFullTime(0L);
+            world.setStorm(false);
+            world.setThundering(false);
+            world.setClearWeatherDuration(20 * 60 * 15);
+            world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, true);
+            world.setGameRule(GameRule.DO_WEATHER_CYCLE, true);
+        }
     }
 
     public World getWaitingLobby() {
@@ -393,6 +473,13 @@ public final class WorldManager implements Listener {
                 .whenComplete((ignored, failure) -> deletingWorlds.remove(normalizedName));
     }
 
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onPlayerJoin(PlayerJoinEvent event) {
+        if (pendingResetUuids.contains(event.getPlayer().getUniqueId())) {
+            resetPlayerProgress(event.getPlayer());
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPlayerPortal(PlayerPortalEvent event) {
         World source = event.getFrom().getWorld();
@@ -524,6 +611,14 @@ public final class WorldManager implements Listener {
     private World createMatchWorld(String name, World.Environment environment, WorldType type, long seed) {
         World world = new WorldCreator(name).environment(environment).type(type).seed(seed).createWorld();
         if (world == null) throw new IllegalStateException("Could not create match world '" + name + "'.");
+        world.getWorldBorder().reset();
+        world.setTime(0L);
+        world.setFullTime(0L);
+        world.setStorm(false);
+        world.setThundering(false);
+        world.setClearWeatherDuration(20 * 60 * 15);
+        world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, false);
+        world.setGameRule(GameRule.DO_WEATHER_CYCLE, false);
         world.setGameRule(GameRule.LOCATOR_BAR, false);
         return world;
     }
