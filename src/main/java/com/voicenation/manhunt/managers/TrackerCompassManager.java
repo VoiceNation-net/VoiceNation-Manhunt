@@ -5,6 +5,7 @@ import com.voicenation.manhunt.WorldManager;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.enchantments.Enchantment;
@@ -33,6 +34,7 @@ public final class TrackerCompassManager {
     private final NamespacedKey trackerItemKey;
     private final Map<UUID, UUID> selectedRunners = new HashMap<>();
     private final Map<UUID, Map<UUID, PortalPosition>> runnerPortals = new HashMap<>();
+    private final Map<UUID, Long> updateCooldowns = new HashMap<>();
 
     public TrackerCompassManager(VoiceNationManhunt plugin, MatchManager matchManager, WorldManager worldManager) {
         this.plugin = plugin;
@@ -62,17 +64,34 @@ public final class TrackerCompassManager {
     }
 
     public void updateTracker(Player hunter) {
+        long now = System.currentTimeMillis();
+        long availableAt = updateCooldowns.getOrDefault(hunter.getUniqueId(), 0L);
+        if (availableAt > now) {
+            long remainingMillis = availableAt - now;
+            long remainingTenths = (remainingMillis + 99L) / 100L;
+            hunter.sendActionBar(MINI_MESSAGE.deserialize("<red>Tracker recharging (<white>"
+                    + String.format(java.util.Locale.ROOT, "%.1f", remainingTenths / 10.0)
+                    + "s</white>)...</red>"));
+            return;
+        }
+        if (!updateTrackerTarget(hunter)) return;
+        updateCooldowns.put(hunter.getUniqueId(), now + 3_000L);
+        hunter.setCooldown(Material.COMPASS, 60);
+    }
+
+    private boolean updateTrackerTarget(Player hunter) {
         TrackingTarget target = findTrackingTarget(hunter);
         if (target == null) {
             hunter.sendMessage(MINI_MESSAGE.deserialize(
                     "<red>No player in this dimension to track.</red>"));
-            return;
+            return false;
         }
         hunter.setCompassTarget(target.location());
         updateCompassMeta(hunter, target.location());
         hunter.sendMessage(MINI_MESSAGE.deserialize(
                 "<green>Tracker updated (<white>" + MINI_MESSAGE.escapeTags(target.displayName())
                         + "</white>).</green>"));
+        return true;
     }
 
     public void cycleTarget(Player hunter) {
@@ -98,7 +117,7 @@ public final class TrackerCompassManager {
             selectedRunners.remove(hunter.getUniqueId());
             updateItemNames(hunter, "Next Speedrunner");
             hunter.sendMessage(MINI_MESSAGE.deserialize("<yellow>Tracking: Next Speedrunner</yellow>"));
-            updateTracker(hunter);
+            updateTrackerTarget(hunter);
             return;
         }
 
@@ -107,7 +126,7 @@ public final class TrackerCompassManager {
         updateItemNames(hunter, selected.getName());
         hunter.sendMessage(MINI_MESSAGE.deserialize("<yellow>Tracking: <white>"
                 + MINI_MESSAGE.escapeTags(selected.getName()) + "</white></yellow>"));
-        updateTracker(hunter);
+        updateTrackerTarget(hunter);
     }
 
     public void recordRunnerPortal(Player runner, PlayerPortalEvent event) {
@@ -124,6 +143,7 @@ public final class TrackerCompassManager {
     public void clearMatchData() {
         selectedRunners.clear();
         runnerPortals.clear();
+        updateCooldowns.clear();
     }
 
     public void runnerEliminated(UUID runnerId) {
@@ -134,7 +154,7 @@ public final class TrackerCompassManager {
             Player hunter = org.bukkit.Bukkit.getPlayer(entry.getKey());
             if (hunter != null) {
                 updateItemNames(hunter, "Next Speedrunner");
-                updateTracker(hunter);
+                updateTrackerTarget(hunter);
             }
         }
     }

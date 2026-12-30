@@ -446,6 +446,69 @@ public final class WorldManager implements Listener {
         throw new IllegalStateException("Could not create a safe spawn surface in world '" + world.getName() + "'.");
     }
 
+    public Location findHunterSpawnLocation(World world, double x, double z,
+                                            Location runnerCenter, List<Location> occupied) {
+        if (!Bukkit.isPrimaryThread()) {
+            throw new IllegalStateException("Hunter spawn locations must be resolved on the main thread.");
+        }
+        if (world == null || runnerCenter == null || !world.equals(runnerCenter.getWorld())) {
+            throw new IllegalArgumentException("Hunter and runner spawns must use the same world.");
+        }
+        double horizontalDistance = Math.hypot(x - runnerCenter.getX(), z - runnerCenter.getZ());
+        if (horizontalDistance < 4.5 || horizontalDistance > 7.0) {
+            throw new IllegalArgumentException("Hunter spawns must remain within 4.5 to 7 blocks of the runners.");
+        }
+
+        Location safeSurface = safeSurfaceAt(world, x, z);
+        double safeHorizontalDistance = safeSurface == null ? 0
+                : Math.hypot(safeSurface.getX() - runnerCenter.getX(),
+                safeSurface.getZ() - runnerCenter.getZ());
+        if (safeSurface != null && safeHorizontalDistance >= 4.5 && safeHorizontalDistance <= 7.0
+                && safeSurface.distanceSquared(runnerCenter) <= 49.0
+                && isSeparated(safeSurface, occupied)) {
+            clearHunterSightline(world, runnerCenter, safeSurface);
+            return safeSurface;
+        }
+
+        int blockX = (int) Math.floor(x);
+        int blockZ = (int) Math.floor(z);
+        int feetY = runnerCenter.getBlockY();
+        int supportY = feetY - 1;
+        if (supportY < world.getMinHeight() || feetY + 1 >= world.getMaxHeight()) {
+            throw new IllegalStateException("The runners' height cannot support a safe hunter spawn.");
+        }
+        Location fallback = new Location(world, x, feetY, z);
+        if (!isSeparated(fallback, occupied)) {
+            throw new IllegalStateException("Hunter spawn slots overlap at the runners' position.");
+        }
+        Material support = world.getEnvironment() == World.Environment.NORMAL
+                ? Material.GRASS_BLOCK : Material.STONE;
+        world.getBlockAt(blockX, supportY, blockZ).setType(support, false);
+        world.getBlockAt(blockX, feetY, blockZ).setType(Material.AIR, false);
+        world.getBlockAt(blockX, feetY + 1, blockZ).setType(Material.AIR, false);
+        clearHunterSightline(world, runnerCenter, fallback);
+        return fallback;
+    }
+
+    private void clearHunterSightline(World world, Location runnerCenter, Location hunterSpawn) {
+        double startX = hunterSpawn.getX();
+        double startY = hunterSpawn.getY() + 1.62;
+        double startZ = hunterSpawn.getZ();
+        double deltaX = runnerCenter.getX() - startX;
+        double deltaY = runnerCenter.getY() - hunterSpawn.getY();
+        double deltaZ = runnerCenter.getZ() - startZ;
+        int steps = (int) Math.ceil(Math.sqrt(deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ) * 4.0);
+        for (int step = 1; step < steps; step++) {
+            double progress = (double) step / steps;
+            int x = (int) Math.floor(startX + deltaX * progress);
+            int y = (int) Math.floor(startY + deltaY * progress);
+            int z = (int) Math.floor(startZ + deltaZ * progress);
+            if (y < world.getMinHeight() || y >= world.getMaxHeight()) continue;
+            Block obstruction = world.getBlockAt(x, y, z);
+            if (!obstruction.isPassable()) obstruction.setType(Material.AIR, false);
+        }
+    }
+
     public List<String> availableWorldNames() {
         List<String> names = new ArrayList<>();
         for (World world : Bukkit.getWorlds()) {
@@ -621,6 +684,7 @@ public final class WorldManager implements Listener {
             plugin.getLogger().warning("podium_world is loaded without VoiceNation-Manhunt's VoidChunkGenerator.");
         }
         preparePodiumWorld(world);
+        removePodiumViewerPlatform(world);
         if (newlyCreated) buildPodium(world);
         return world;
     }
@@ -635,11 +699,6 @@ public final class WorldManager implements Listener {
     }
 
     private void buildPodium(World world) {
-        for (int x = -4; x <= 4; x++) {
-            for (int z = -3; z <= 3; z++) {
-                world.getBlockAt(x, 63, z).setType(Material.QUARTZ_BLOCK, false);
-            }
-        }
         List<Location> positions = getPodiumPositions();
         for (int index = 0; index < positions.size(); index++) {
             Location position = positions.get(index);
@@ -656,6 +715,23 @@ public final class WorldManager implements Listener {
             world.getBlockAt(x, y + 2, z).setType(Material.AIR, false);
         }
         world.setSpawnLocation(0, 64, 0);
+    }
+
+    private void removePodiumViewerPlatform(World world) {
+        for (int x = -4; x <= 4; x++) {
+            for (int z = -3; z <= 3; z++) {
+                world.getBlockAt(x, 63, z).setType(Material.AIR, false);
+            }
+        }
+        Location viewerSpawn = getPodiumViewerSpawn();
+        int x = viewerSpawn.getBlockX();
+        int y = viewerSpawn.getBlockY();
+        int z = viewerSpawn.getBlockZ();
+        for (int blockY = y - 1; blockY <= y + 1; blockY++) {
+            if (blockY >= world.getMinHeight() && blockY < world.getMaxHeight()) {
+                world.getBlockAt(x, blockY, z).setType(Material.AIR, false);
+            }
+        }
     }
 
     private double number(Object value, double fallback) {

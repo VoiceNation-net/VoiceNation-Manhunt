@@ -88,6 +88,10 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
             getConfig().set("lobby-countdown-seconds", 60);
             migratedConfig = true;
         }
+        if (getConfig().getInt("reconnect-timeout-seconds", 60) == 30) {
+            getConfig().set("reconnect-timeout-seconds", 60);
+            migratedConfig = true;
+        }
         if (migratedConfig) {
             saveConfig();
         }

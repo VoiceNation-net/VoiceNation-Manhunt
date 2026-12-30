@@ -27,7 +27,7 @@ min-players: 2
 max-players: 16
 lobby-countdown-seconds: 60
 
-reconnect-timeout-seconds: 30
+reconnect-timeout-seconds: 60
 
 podium-viewer-spawn:
   x: 0.5

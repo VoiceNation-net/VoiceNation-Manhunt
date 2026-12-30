@@ -247,6 +247,8 @@ public final class MatchManager {
             return;
         }
         podiumFrozenLocations.put(player.getUniqueId(), player.getLocation().clone());
+        player.setAllowFlight(true);
+        player.setFlying(true);
         player.getInventory().setArmorContents(null);
         player.getInventory().setItemInMainHand(null);
         player.getInventory().setItemInOffHand(null);
@@ -287,7 +289,6 @@ public final class MatchManager {
 
     public String rolePlaceholder(UUID playerId) {
         Team team = teams.get(playerId);
-        frozenLocations.remove(playerId);
         if (team == Team.SPEEDRUNNER) return "Speedrunner";
         if (team == Team.HUNTER) return "Hunter";
         if (team == Team.SPECTATOR) return "Spectator";
@@ -387,11 +388,12 @@ public final class MatchManager {
 
     public void playerQuit(Player player) {
         UUID playerId = player.getUniqueId();
+        frozenLocations.remove(playerId);
         if (gameState != GameState.WAITING_FOR_RUNNER && gameState != GameState.HEADSTART
                 && gameState != GameState.INGAME && gameState != GameState.PAUSED) return;
         if (!isLivingParticipant(playerId)) return;
         Team team = teams.get(playerId);
-        int timeoutSeconds = Math.max(1, plugin.getConfig().getInt("reconnect-timeout-seconds", 30));
+        int timeoutSeconds = Math.max(1, plugin.getConfig().getInt("reconnect-timeout-seconds", 60));
         long expiresAt = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(timeoutSeconds);
         reconnectSessions.put(playerId, captureSnapshot(player, team, expiresAt));
         BukkitTask previous = reconnectExpiryTasks.put(playerId, Bukkit.getScheduler().runTaskLater(plugin,
@@ -399,7 +401,7 @@ public final class MatchManager {
         if (previous != null) previous.cancel();
         if (team == Team.SPEEDRUNNER && onlineCount(livingRunners, playerId) == 0
                 || team == Team.HUNTER && onlineCount(livingHunters, playerId) == 0) {
-            pauseMatch(playerId);
+            pauseMatch(player, timeoutSeconds);
         }
     }
 
@@ -499,7 +501,7 @@ public final class MatchManager {
             double angle = 2.0 * Math.PI * index / hunters.size();
             double x = runnerCenter.getX() + 5.0 * Math.cos(angle);
             double z = runnerCenter.getZ() + 5.0 * Math.sin(angle);
-            Location spawn = worldManager.findSafeSurfaceLocation(world, x, z, occupied);
+            Location spawn = worldManager.findHunterSpawnLocation(world, x, z, runnerCenter, occupied);
             spawn.setDirection(runnerCenter.toVector().subtract(spawn.toVector()));
             locations.put(hunters.get(index).getUniqueId(), spawn);
             occupied.add(spawn);
@@ -596,7 +598,7 @@ public final class MatchManager {
         }
     }
 
-    private void pauseMatch(UUID departingPlayer) {
+    private void pauseMatch(Player departingPlayer, int timeoutSeconds) {
         if (gameState == GameState.PAUSED || gameState == GameState.ENDING) return;
         pausedFromState = gameState;
         gameState = GameState.PAUSED;
@@ -604,8 +606,15 @@ public final class MatchManager {
         worldManager.setMatchDaylightCycle(false);
         frozenLocations.clear();
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (player.getUniqueId().equals(departingPlayer)) continue;
+            if (player.getUniqueId().equals(departingPlayer.getUniqueId())) continue;
             frozenLocations.put(player.getUniqueId(), player.getLocation().clone());
+        }
+        Component announcement = MINI_MESSAGE.deserialize(PREFIX + "<gold>⏸ MATCH PAUSED: <yellow>"
+                + MINI_MESSAGE.escapeTags(departingPlayer.getName()) + " left the game! <white>"
+                + timeoutSeconds + " seconds</white> to rejoin with <aqua>/rejoin</aqua> or "
+                + "<aqua>/reconnect</aqua>.</yellow></gold>");
+        for (Player player : participantsOnline()) {
+            if (!player.getUniqueId().equals(departingPlayer.getUniqueId())) player.sendMessage(announcement);
         }
         tickPause();
     }
@@ -667,6 +676,12 @@ public final class MatchManager {
                 continue;
             }
             preparePodiumViewer(viewer);
+        }
+        for (Player viewer : onlinePlayers) {
+            if (!viewer.getWorld().equals(podium)) continue;
+            viewer.playSound(viewer.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.8f, 1.0f);
+            viewer.playSound(viewer.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.2f);
+            viewer.playSound(viewer.getLocation(), Sound.ENTITY_FIREWORK_ROCKET_LAUNCH, 0.8f, 1.0f);
         }
 
         List<UUID> sortedWinners = winners.stream()
@@ -731,11 +746,7 @@ public final class MatchManager {
                 .withColor(Color.fromRGB(224, 60, 224), Color.fromRGB(255, 85, 255), Color.fromRGB(255, 215, 0))
                 .flicker(true).build());
         firework.setFireworkMeta(meta);
-        for (Player viewer : Bukkit.getOnlinePlayers()) {
-            if (!viewer.getWorld().equals(podium)) continue;
-            viewer.playSound(viewer.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.8f, 1.0f);
-            viewer.playSound(viewer.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.2f);
-        }
+        firework.setSilent(true);
     }
 
     private void removePodiumMannequins(World podium) {
@@ -781,6 +792,10 @@ public final class MatchManager {
             plugin.getLogger().log(Level.SEVERE, "Could not return players from the Manhunt podium.", failure);
             resetTask = Bukkit.getScheduler().runTaskLater(plugin, this::resetAfterMatch, 20L);
             return;
+        }
+        for (Player viewer : onlinePlayers) {
+            viewer.setFlying(false);
+            viewer.setAllowFlight(false);
         }
         worldManager.markPlayersForReset(teams.keySet());
         worldManager.resetGameWorlds().whenComplete((world, failure) -> Bukkit.getScheduler().runTask(plugin, () -> {

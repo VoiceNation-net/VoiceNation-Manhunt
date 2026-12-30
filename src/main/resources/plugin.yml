@@ -1,5 +1,5 @@
 name: VoiceNation-Manhunt
-version: '1.8.0'
+version: '1.8.1'
 main: com.voicenation.manhunt.VoiceNationManhunt
 api-version: '1.21'
 load: STARTUP
@@ -26,6 +26,7 @@ commands:
   rejoin:
     description: Rejoin your active Manhunt match
     usage: /rejoin
+    aliases: [reconnect]
 permissions:
   voicenation.manhunt.admin:
     description: Allows managing temporary and match worlds
