@@ -1,5 +1,5 @@
 name: VoiceNation-Manhunt
-version: '1.7.3'
+version: '1.7.4'
 main: com.voicenation.manhunt.VoiceNationManhunt
 api-version: '1.21'
 load: STARTUP

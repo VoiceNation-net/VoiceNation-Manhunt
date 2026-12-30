@@ -43,6 +43,7 @@ import java.util.stream.Stream;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class WorldManager implements Listener {
+    private static final double MIN_SPAWN_SEPARATION = 1.5;
     private static final String MATCH_PREFIX = "manhunt_";
     private static final String WAITING_LOBBY = "waiting_lobby";
     private static final String WORLD_NAME_PATTERN = "[A-Za-z0-9_-]+";
@@ -355,6 +356,25 @@ public final class WorldManager implements Listener {
             }
         }
         throw new IllegalStateException("Could not find a safe land spawn in world '" + world.getName() + "'.");
+    }
+
+    public Location findSafeSurfaceLocation(World world, double x, double z, List<Location> occupied) {
+        if (!Bukkit.isPrimaryThread()) {
+            throw new IllegalStateException("Safe spawn locations must be resolved on the main thread.");
+        }
+        if (world == null) throw new IllegalArgumentException("A world is required.");
+        if (!Double.isFinite(x) || !Double.isFinite(z)) {
+            throw new IllegalArgumentException("Spawn coordinates must be finite.");
+        }
+        for (double[] candidate : spawnCandidates(x, z, 4.0)) {
+            Location safe = safeSurfaceAt(world, candidate[0], candidate[1]);
+            if (safe != null && isSeparated(safe, occupied)) return safe;
+        }
+        for (double[] candidate : spawnCandidates(x, z, 8.0)) {
+            Location fallback = placeFallbackSurface(world, candidate[0], candidate[1], occupied);
+            if (fallback != null) return fallback;
+        }
+        throw new IllegalStateException("Could not create a safe spawn surface in world '" + world.getName() + "'.");
     }
 
     public List<String> availableWorldNames() {
@@ -720,6 +740,68 @@ public final class WorldManager implements Listener {
             return new Location(world, x + 0.5, y + 1.0, z + 0.5);
         }
         return null;
+    }
+
+    private Location safeSurfaceAt(World world, double x, double z) {
+        int blockX = (int) Math.floor(x);
+        int blockZ = (int) Math.floor(z);
+        Biome biome = world.getBiome(blockX, world.getMaxHeight() - 1, blockZ);
+        if (world.getEnvironment() == World.Environment.NORMAL
+                && (biome.name().contains("OCEAN") || biome.name().contains("RIVER"))) return null;
+        int highest = world.getHighestBlockYAt(blockX, blockZ);
+        if (highest + 2 >= world.getMaxHeight()) return null;
+        int floor = Math.max(world.getMinHeight() + 1, highest - 2);
+        for (int y = highest; y >= floor; y--) {
+            Block ground = world.getBlockAt(blockX, y, blockZ);
+            Block feet = world.getBlockAt(blockX, y + 1, blockZ);
+            Block head = world.getBlockAt(blockX, y + 2, blockZ);
+            Material groundType = ground.getType();
+            if (!groundType.isSolid() || ground.isLiquid() || isHazardous(groundType)
+                    || groundType.name().endsWith("_LEAVES")) continue;
+            if (!feet.getType().isAir() || !head.getType().isAir()
+                    || isHazardous(feet.getType()) || isHazardous(head.getType())) continue;
+            return new Location(world, x, y + 1.0, z);
+        }
+        return null;
+    }
+
+    private List<double[]> spawnCandidates(double x, double z, double maxRadius) {
+        List<double[]> candidates = new ArrayList<>();
+        candidates.add(new double[] {x, z});
+        for (double radius = 0.5; radius <= maxRadius; radius += 0.5) {
+            for (int direction = 0; direction < 16; direction++) {
+                double angle = 2.0 * Math.PI * direction / 16.0;
+                candidates.add(new double[] {
+                        x + Math.cos(angle) * radius,
+                        z + Math.sin(angle) * radius
+                });
+            }
+        }
+        return candidates;
+    }
+
+    private boolean isSeparated(Location candidate, List<Location> occupied) {
+        for (Location existing : occupied) {
+            if (Math.hypot(candidate.getX() - existing.getX(), candidate.getZ() - existing.getZ())
+                    + 1.0e-6 < MIN_SPAWN_SEPARATION) return false;
+        }
+        return true;
+    }
+
+    private Location placeFallbackSurface(World world, double x, double z, List<Location> occupied) {
+        int blockX = (int) Math.floor(x);
+        int blockZ = (int) Math.floor(z);
+        int supportY = Math.max(world.getMinHeight() + 1, world.getHighestBlockYAt(blockX, blockZ) + 1);
+        if (supportY + 2 >= world.getMaxHeight()) return null;
+        Location location = new Location(world, x, supportY + 1.0, z);
+        if (!isSeparated(location, occupied)) return null;
+
+        Material support = world.getEnvironment() == World.Environment.NORMAL
+                ? Material.GRASS_BLOCK : Material.STONE;
+        world.getBlockAt(blockX, supportY, blockZ).setType(support, false);
+        world.getBlockAt(blockX, supportY + 1, blockZ).setType(Material.AIR, false);
+        world.getBlockAt(blockX, supportY + 2, blockZ).setType(Material.AIR, false);
+        return location;
     }
 
     private boolean isHazardous(Material material) {

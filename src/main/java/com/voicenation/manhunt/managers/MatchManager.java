@@ -107,14 +107,15 @@ public final class MatchManager {
         clearMatchData();
         trackerCompassManager.clearMatchData();
         assignTeams(players);
-        Location spawn = worldManager.getSafeSpawnLocation(gameWorld);
+        Map<UUID, Location> spawnLocations = createSpawnFormation(players, gameWorld);
         worldManager.markPlayersForReset(players.stream().map(Player::getUniqueId).toList());
         try {
             for (Player player : players) {
                 worldManager.resetPlayerProgress(player);
                 player.setGameMode(GameMode.SURVIVAL);
                 player.setFallDistance(0f);
-                if (!player.teleport(spawn)) {
+                Location spawn = spawnLocations.get(player.getUniqueId());
+                if (spawn == null || !player.teleport(spawn)) {
                     throw new IllegalStateException("Could not teleport " + player.getName()
                             + " to the generated Manhunt world.");
                 }
@@ -245,7 +246,7 @@ public final class MatchManager {
         if (gameState != GameState.WAITING_FOR_RUNNER || !isSpeedrunner(player.getUniqueId())) return;
         Location spawn = runnerSpawns.get(player.getUniqueId());
         if (spawn != null && destination.getWorld().equals(spawn.getWorld())
-                && destination.distanceSquared(spawn) > 0.35 * 0.35) {
+                && Math.hypot(destination.getX() - spawn.getX(), destination.getZ() - spawn.getZ()) > 0.35) {
             releaseHunters();
         }
     }
@@ -262,13 +263,20 @@ public final class MatchManager {
             Player hunter = Bukkit.getPlayer(hunterId);
             if (hunter == null || !hunter.isOnline()) continue;
             if (hunter.isInsideVehicle()) hunter.leaveVehicle();
-            if (!hunter.getWorld().equals(worldManager.getCurrentGameWorld())) {
-                hunter.teleport(hunterSpawn(hunterId));
-            } else if (hunter.getLocation().distanceSquared(hunterSpawn(hunterId)) > 0.35 * 0.35) {
-                hunter.teleport(hunterSpawn(hunterId));
+            Location spawn = hunterSpawn(hunterId);
+            Location current = hunter.getLocation();
+            if (!hunter.getWorld().equals(spawn.getWorld())
+                    || current.distanceSquared(spawn) > 0.35 * 0.35) {
+                spawn.setYaw(current.getYaw());
+                spawn.setPitch(current.getPitch());
+                hunter.teleport(spawn);
             }
             hunter.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, 255, false, false, false));
-            hunter.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, 40, 0, false, false, false));
+            if (gameState == GameState.WAITING_FOR_RUNNER) {
+                hunter.removePotionEffect(PotionEffectType.BLINDNESS);
+            } else if (hunter.getPotionEffect(PotionEffectType.BLINDNESS) == null) {
+                applyHeadstartBlindness(hunter);
+            }
         }
     }
 
@@ -293,7 +301,7 @@ public final class MatchManager {
         UUID playerId = player.getUniqueId();
         if (teams.get(playerId) == Team.HUNTER && gameState != GameState.ENDING) {
             livingHunters.add(playerId);
-            hunterSpawns.put(playerId, worldManager.getCurrentGameWorld().getSpawnLocation());
+            if (gameState == GameState.HEADSTART) applyHeadstartBlindness(player);
         }
     }
 
@@ -366,9 +374,69 @@ public final class MatchManager {
         }
         gameState = GameState.HEADSTART;
         headstartEndsAt = matchStartedAt + TimeUnit.SECONDS.toMillis(matchSettings.headstart().seconds());
+        for (Player hunter : onlinePlayers(livingHunters)) applyHeadstartBlindness(hunter);
         enforceHunterFreeze();
         broadcast("<yellow>Speedrunner headstart: <white>" + matchSettings.headstart().seconds()
                 + " seconds</white>. Hunters are released when it ends.</yellow>");
+    }
+
+    private Map<UUID, Location> createSpawnFormation(List<Player> players, World world) {
+        Location center = worldManager.getSafeSpawnLocation(world);
+        List<Player> runners = players.stream()
+                .filter(player -> teams.get(player.getUniqueId()) == Team.SPEEDRUNNER)
+                .toList();
+        List<Player> hunters = players.stream()
+                .filter(player -> teams.get(player.getUniqueId()) == Team.HUNTER)
+                .toList();
+        List<Location> occupied = new ArrayList<>();
+        Map<UUID, Location> locations = new HashMap<>();
+
+        double runnerRadius = runners.size() <= 1 ? 0
+                : Math.max(0.75, 1.5 / (2.0 * Math.sin(Math.PI / runners.size())));
+        for (int index = 0; index < runners.size(); index++) {
+            double angle = -Math.PI / 2.0 + 2.0 * Math.PI * index / runners.size();
+            double x = center.getX() + Math.cos(angle) * runnerRadius;
+            double z = center.getZ() + Math.sin(angle) * runnerRadius;
+            Location spawn = worldManager.findSafeSurfaceLocation(world, x, z, occupied);
+            locations.put(runners.get(index).getUniqueId(), spawn);
+            occupied.add(spawn);
+        }
+
+        Location runnerCenter = averageLocation(world, runners, locations, center);
+        for (int index = 0; index < hunters.size(); index++) {
+            double angle = 2.0 * Math.PI * index / hunters.size();
+            double x = runnerCenter.getX() + 5.0 * Math.cos(angle);
+            double z = runnerCenter.getZ() + 5.0 * Math.sin(angle);
+            Location spawn = worldManager.findSafeSurfaceLocation(world, x, z, occupied);
+            spawn.setDirection(runnerCenter.toVector().subtract(spawn.toVector()));
+            locations.put(hunters.get(index).getUniqueId(), spawn);
+            occupied.add(spawn);
+        }
+        return locations;
+    }
+
+    private Location averageLocation(World world, List<Player> runners,
+                                     Map<UUID, Location> spawnLocations, Location fallback) {
+        if (runners.isEmpty()) return fallback.clone();
+        double x = 0;
+        double y = 0;
+        double z = 0;
+        for (Player runner : runners) {
+            Location location = spawnLocations.get(runner.getUniqueId());
+            x += location.getX();
+            y += location.getY();
+            z += location.getZ();
+        }
+        return new Location(world, x / runners.size(), y / runners.size(), z / runners.size());
+    }
+
+    private void applyHeadstartBlindness(Player hunter) {
+        long remainingMillis = headstartEndsAt - System.currentTimeMillis();
+        int durationTicks = (int) Math.max(1, (remainingMillis + 49L) / 50L);
+        if (remainingMillis > 0) {
+            hunter.addPotionEffect(new PotionEffect(
+                    PotionEffectType.BLINDNESS, durationTicks, 0, false, false, false));
+        }
     }
 
     private void releaseIntoIngame() {
