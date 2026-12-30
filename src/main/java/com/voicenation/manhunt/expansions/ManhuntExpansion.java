@@ -48,6 +48,8 @@ public final class ManhuntExpansion extends PlaceholderExpansion {
                     ? "Random" : lobbyQueueManager.rolePlaceholder(player.getUniqueId());
             case "manhunt_role_order" -> player == null || player.getUniqueId() == null
                     ? "4" : lobbyQueueManager.roleOrderPlaceholder(player.getUniqueId());
+            case "manhunt_tab_prefix" -> player == null || player.getUniqueId() == null
+                    ? "" : lobbyQueueManager.tabPrefixPlaceholder(player.getUniqueId());
             case "manhunt_time" -> lobbyQueueManager.timePlaceholder();
             case "manhunt_alive" -> lobbyQueueManager.alivePlaceholder();
             case "manhunt_state" -> lobbyQueueManager.statePlaceholder();

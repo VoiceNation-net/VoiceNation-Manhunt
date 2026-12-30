@@ -5,6 +5,7 @@ import com.voicenation.manhunt.WorldManager;
 import com.voicenation.manhunt.managers.MatchManager;
 import com.voicenation.manhunt.managers.MatchManager.Team;
 import com.voicenation.manhunt.managers.TrackerCompassManager;
+import com.voicenation.manhunt.util.RankMessageFormatter;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
@@ -256,6 +257,8 @@ public final class MatchListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onPlayerDeath(PlayerDeathEvent event) {
         Player player = event.getEntity();
+        event.deathMessage(null);
+        Bukkit.broadcast(RankMessageFormatter.killed(player, player.getKiller(), plugin));
         if (!matchManager.hasPlayer(player.getUniqueId()) || !worldManager.isGameWorld(player.getWorld())) return;
         event.getDrops().removeIf(trackerCompassManager::isTracker);
         if (matchManager.isSpeedrunner(player.getUniqueId())) {

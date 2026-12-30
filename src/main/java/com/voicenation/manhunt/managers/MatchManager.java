@@ -310,9 +310,19 @@ public final class MatchManager {
         Team team = teams.get(playerId);
         if (team == Team.SPEEDRUNNER) return "1";
         if (team == Team.HUNTER) return "2";
-        Player player = Bukkit.getPlayer(playerId);
-        if (player != null && player.getGameMode() == GameMode.SPECTATOR) return "3";
         return "4";
+    }
+
+    public String tabPrefixPlaceholder(UUID playerId) {
+        if (gameState != GameState.WAITING_FOR_RUNNER && gameState != GameState.HEADSTART
+                && gameState != GameState.INGAME && gameState != GameState.PAUSED) return "";
+        Team team = teams.get(playerId);
+        if (team == null) return "";
+        return switch (team) {
+            case SPEEDRUNNER -> "<green><bold>[RUNNER]</bold></green> ";
+            case HUNTER -> "<red><bold>[HUNTER]</bold></red> ";
+            case SPECTATOR -> "<gray>[SPEC]</gray> ";
+        };
     }
 
     public String timePlaceholder() {

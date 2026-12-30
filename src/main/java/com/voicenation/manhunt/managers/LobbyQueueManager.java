@@ -117,6 +117,10 @@ public final class LobbyQueueManager {
         return matchManager == null ? "4" : matchManager.roleOrderPlaceholder(playerId);
     }
 
+    public String tabPrefixPlaceholder(UUID playerId) {
+        return matchManager == null ? "" : matchManager.tabPrefixPlaceholder(playerId);
+    }
+
     public String timePlaceholder() {
         return matchManager == null ? "00:00" : matchManager.timePlaceholder();
     }

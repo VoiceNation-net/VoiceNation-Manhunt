@@ -14,6 +14,7 @@ import com.voicenation.manhunt.listeners.WaitingLobbyProtectionListener;
 import com.voicenation.manhunt.listeners.MatchListener;
 import com.voicenation.manhunt.managers.LobbyQueueManager;
 import com.voicenation.manhunt.managers.MatchManager;
+import com.voicenation.manhunt.util.RankMessageFormatter;
 import me.clip.placeholderapi.PlaceholderAPI;
 import org.bukkit.Bukkit;
 import org.bukkit.Statistic;
@@ -231,6 +232,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
+        event.joinMessage(RankMessageFormatter.joined(this, player));
         worldInitialization.whenComplete((world, failure) -> {
             if (failure != null || !isEnabled()) return;
             Bukkit.getScheduler().runTask(this, () -> {
@@ -247,7 +249,9 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
 
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
-        synchronizePlaytime(event.getPlayer());
+        Player player = event.getPlayer();
+        event.quitMessage(RankMessageFormatter.left(this, player));
+        synchronizePlaytime(player);
     }
 
     private void synchronizePlaytime(Player player) {

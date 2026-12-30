@@ -31,7 +31,7 @@ public final class TabHook implements AutoCloseable {
         try {
             registration = TabApiRegistration.register(plugin, playtimeCache, lobbyQueueManager);
             return registration != null;
-        } catch (Throwable failure) {
+        } catch (Exception | LinkageError failure) {
             plugin.getLogger().log(Level.FINE,
                     "TAB API is unavailable on this backend; TAB-Bridge will use PlaceholderAPI placeholders.",
                     failure);
@@ -43,10 +43,10 @@ public final class TabHook implements AutoCloseable {
     public void close() {
         AutoCloseable current = registration;
         registration = null;
-        if (current == null || !isTabApiAvailable()) return;
+        if (current == null) return;
         try {
             current.close();
-        } catch (Throwable failure) {
+        } catch (Exception | LinkageError failure) {
             plugin.getLogger().log(Level.WARNING, "Could not unregister Manhunt TAB placeholders.", failure);
         }
     }
@@ -55,7 +55,7 @@ public final class TabHook implements AutoCloseable {
         try {
             Class.forName(TAB_API_CLASS, false, TabHook.class.getClassLoader());
             return true;
-        } catch (Throwable failure) {
+        } catch (ClassNotFoundException | LinkageError failure) {
             plugin.getLogger().log(Level.FINE,
                     "TAB API is unavailable on this backend; TAB-Bridge will use PlaceholderAPI placeholders.",
                     failure);
@@ -80,7 +80,7 @@ public final class TabHook implements AutoCloseable {
         }
 
         private static TabApiRegistration register(JavaPlugin plugin, PlaytimeCache playtimeCache,
-                                                  LobbyQueueManager lobbyQueueManager) throws Throwable {
+                                                  LobbyQueueManager lobbyQueueManager) {
             me.neznamy.tab.api.TabAPI api = me.neznamy.tab.api.TabAPI.getInstance();
             if (api == null) return null;
 
@@ -94,11 +94,13 @@ public final class TabHook implements AutoCloseable {
                         player -> roleColor(lobbyQueueManager.rolePlaceholder(player.getUniqueId())));
                 registration.register("%voicenation_manhunt_role_order%",
                         player -> lobbyQueueManager.roleOrderPlaceholder(player.getUniqueId()));
+                registration.register("%voicenation_manhunt_tab_prefix%",
+                        player -> lobbyQueueManager.tabPrefixPlaceholder(player.getUniqueId()));
                 registration.register("%voicenation_manhunt_time%", player -> lobbyQueueManager.timePlaceholder());
                 registration.register("%voicenation_manhunt_alive%", player -> lobbyQueueManager.alivePlaceholder());
                 registration.register("%voicenation_manhunt_state%", player -> lobbyQueueManager.statePlaceholder());
                 return registration;
-            } catch (Throwable failure) {
+            } catch (RuntimeException | LinkageError failure) {
                 registration.close();
                 throw failure;
             }
@@ -123,7 +125,7 @@ public final class TabHook implements AutoCloseable {
             for (me.neznamy.tab.api.placeholder.PlayerPlaceholder placeholder : placeholders) {
                 try {
                     manager.unregisterPlaceholder(placeholder);
-                } catch (Throwable failure) {
+                } catch (RuntimeException | LinkageError failure) {
                     plugin.getLogger().log(Level.WARNING, "Could not unregister TAB placeholder "
                             + placeholder.getIdentifier() + ".", failure);
                 }

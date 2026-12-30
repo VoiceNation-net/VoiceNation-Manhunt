@@ -44,7 +44,9 @@ The shared `vn_players` table is expected to exist. Startup ensures its legacy t
 
 ## Placeholders
 
-PlaceholderAPI and TAB-Bridge expose `%voicenation_playtime%` and `%voicenation_playtime_seconds%` from the live network-playtime cache. Registration is retried one tick after startup and on the corresponding plugin-enable event. The four scoreboard placeholders are registered with pre-match defaults: `%voicenation_manhunt_role%` (`<yellow>Waiting</yellow>` in PlaceholderAPI, `&eWaiting` in TAB), `%voicenation_manhunt_time%` (`00:00`), `%voicenation_manhunt_alive%` (`0v0`), and `%voicenation_manhunt_state%` (`Waiting`).
+PlaceholderAPI and TAB-Bridge expose `%voicenation_playtime%` and `%voicenation_playtime_seconds%` from the live network-playtime cache. Registration is retried one tick after startup and on the corresponding plugin-enable event. The placeholders include `%voicenation_manhunt_role_order%` (`1` runner, `2` hunter, `3` spectator, `4` waiting/lobby) and `%voicenation_manhunt_tab_prefix%` (role badge only while a match is active). The four scoreboard placeholders retain their pre-match defaults: `%voicenation_manhunt_role%` (`<yellow>Waiting</yellow>` in PlaceholderAPI, `&eWaiting` in TAB), `%voicenation_manhunt_time%` (`00:00`), `%voicenation_manhunt_alive%` (`0v0`), and `%voicenation_manhunt_state%` (`Waiting`).
+
+Join, leave, and death announcements use the player's LuckPerms prefix and its last MiniMessage or legacy color; names fall back to gray when no prefix is available.
 
 ## Plugin messaging and commands
 
