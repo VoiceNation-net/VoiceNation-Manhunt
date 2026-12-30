@@ -159,6 +159,21 @@ public final class MatchListener implements Listener {
         }
     }
 
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = false)
+    public void onEntityDamageByEntity(EntityDamageByEntityEvent event) {
+        if (matchManager.gameState() != MatchManager.GameState.WAITING_FOR_RUNNER
+                || !worldManager.isGameWorld(event.getEntity().getWorld())) return;
+        Player attacker = attackingPlayer(event.getDamager());
+        if (attacker != null && matchManager.isSpeedrunner(attacker.getUniqueId())
+                && event.getEntity() instanceof Player victim
+                && matchManager.isHunter(victim.getUniqueId())) {
+            event.setCancelled(true);
+            matchManager.onRunnerStartedAction(attacker);
+            return;
+        }
+        event.setCancelled(true);
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onEntityDamage(EntityDamageByEntityEvent event) {
         if (worldManager.isPodiumWorld(event.getEntity().getWorld()) || matchManager.isPaused()) {
@@ -171,7 +186,9 @@ public final class MatchListener implements Listener {
             if (attacker != null && matchManager.isSpeedrunner(attacker.getUniqueId())
                     && event.getEntity() instanceof Player victim
                     && matchManager.isHunter(victim.getUniqueId())) {
-                matchManager.runnerHit(attacker);
+                event.setCancelled(true);
+                matchManager.onRunnerStartedAction(attacker);
+                return;
             }
             event.setCancelled(true);
             return;

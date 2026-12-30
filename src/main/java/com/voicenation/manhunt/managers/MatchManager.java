@@ -134,7 +134,6 @@ public final class MatchManager {
         trackerCompassManager.clearMatchData();
         assignTeams(players);
         Map<UUID, Location> spawnLocations = createSpawnFormation(players, gameWorld);
-        worldManager.markPlayersForReset(players.stream().map(Player::getUniqueId).toList());
         try {
             for (Player player : players) {
                 worldManager.resetPlayerProgress(player);
@@ -154,6 +153,7 @@ public final class MatchManager {
                     hunterSpawns.put(player.getUniqueId(), player.getLocation().clone());
                 }
             }
+            worldManager.markPlayersForReset(players.stream().map(Player::getUniqueId).toList());
         } catch (RuntimeException failure) {
             clearMatchData();
             transitionTo(GameState.WAITING);
@@ -226,6 +226,7 @@ public final class MatchManager {
             expireReconnect(playerId);
             return false;
         }
+        worldManager.markPlayersForReset(List.of(playerId));
         teams.put(playerId, snapshot.team());
         if (snapshot.team() == Team.SPEEDRUNNER) livingRunners.add(playerId);
         else if (snapshot.team() == Team.HUNTER) livingHunters.add(playerId);
@@ -353,6 +354,10 @@ public final class MatchManager {
     }
 
     public void runnerHit(Player player) {
+        onRunnerStartedAction(player);
+    }
+
+    public void onRunnerStartedAction(Player player) {
         if (gameState == GameState.WAITING_FOR_RUNNER && isSpeedrunner(player.getUniqueId())) {
             releaseHunters();
         }

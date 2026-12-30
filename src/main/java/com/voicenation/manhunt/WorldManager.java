@@ -12,6 +12,7 @@ import org.bukkit.attribute.Attribute;
 import org.bukkit.advancement.AdvancementProgress;
 import org.bukkit.block.Biome;
 import org.bukkit.block.Block;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -23,10 +24,14 @@ import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -60,6 +65,7 @@ public final class WorldManager implements Listener {
 
     private final JavaPlugin plugin;
     private final Path worldContainer;
+    private final File pendingResetFile;
     private final AtomicLong lastMatchId = new AtomicLong();
     private final AtomicBoolean resetInProgress = new AtomicBoolean();
     private final Set<String> deletingWorlds = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -74,6 +80,8 @@ public final class WorldManager implements Listener {
     public WorldManager(JavaPlugin plugin) {
         this.plugin = plugin;
         worldContainer = plugin.getServer().getWorldContainer().toPath().toAbsolutePath().normalize();
+        pendingResetFile = plugin.getDataFolder().toPath().resolve("pending-resets.yml").toFile();
+        loadPendingResetUuids();
         Bukkit.getPluginManager().registerEvents(this, plugin);
     }
 
@@ -196,14 +204,66 @@ public final class WorldManager implements Listener {
         player.eject();
         player.releaseLeftShoulderEntity();
         player.releaseRightShoulderEntity();
-        pendingResetUuids.remove(player.getUniqueId());
+        UUID playerId = player.getUniqueId();
+        if (pendingResetUuids.remove(playerId)) {
+            try {
+                persistPendingResetUuids();
+            } catch (RuntimeException failure) {
+                pendingResetUuids.add(playerId);
+                throw failure;
+            }
+        }
     }
 
     public void markPlayersForReset(Collection<UUID> playerIds) {
         if (!Bukkit.isPrimaryThread()) {
             throw new IllegalStateException("Player reset tracking must be updated on the main thread.");
         }
-        pendingResetUuids.addAll(playerIds);
+        List<UUID> added = new ArrayList<>();
+        for (UUID playerId : playerIds) {
+            if (pendingResetUuids.add(playerId)) added.add(playerId);
+        }
+        try {
+            persistPendingResetUuids();
+        } catch (RuntimeException failure) {
+            pendingResetUuids.removeAll(added);
+            throw failure;
+        }
+    }
+
+    private void loadPendingResetUuids() {
+        if (!pendingResetFile.isFile()) return;
+        YamlConfiguration configuration = YamlConfiguration.loadConfiguration(pendingResetFile);
+        for (String value : configuration.getStringList("pending-uuids")) {
+            try {
+                pendingResetUuids.add(UUID.fromString(value));
+            } catch (IllegalArgumentException exception) {
+                plugin.getLogger().warning("Ignoring invalid UUID in pending-resets.yml: " + value);
+            }
+        }
+    }
+
+    private void persistPendingResetUuids() {
+        YamlConfiguration configuration = new YamlConfiguration();
+        configuration.set("pending-uuids", pendingResetUuids.stream()
+                .map(UUID::toString).sorted().toList());
+        Path target = pendingResetFile.toPath();
+        Path temporary = target.resolveSibling(target.getFileName() + ".tmp");
+        try {
+            configuration.save(temporary.toFile());
+            try {
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException | FileAlreadyExistsException exception) {
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException exception) {
+            try {
+                Files.deleteIfExists(temporary);
+            } catch (IOException cleanupFailure) {
+                exception.addSuppressed(cleanupFailure);
+            }
+            throw new UncheckedIOException("Could not persist pending Manhunt player resets.", exception);
+        }
     }
 
     public void beginMatchWorlds() {

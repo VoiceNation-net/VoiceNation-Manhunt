@@ -1,4 +1,4 @@
-# VoiceNation-Manhunt 1.5.7
+# VoiceNation-Manhunt 1.9.1
 
 World-management and infrastructure plugin for Purpur, built with Java 25 and Gradle Kotlin DSL. It contains no match gameplay, queue, role-selection, or inventory-item logic.
 
@@ -27,7 +27,7 @@ Waiting-lobby protection applies only when the world name is `waiting_lobby`. Pl
 
 The legacy `world`, `world_nether`, and `world_the_end` names plus `waiting_lobby_nether` and `waiting_lobby_the_end` are hidden from `/world list`, `/world tp`, and their tab completions. The latter pair are unloaded at startup and their nested dimension folders are removed; empty, unloaded legacy folders are also removed while non-empty or loaded legacy folders are left untouched.
 
-Before creating the first match world, loaded stale `manhunt_*` worlds are unloaded and old matching folders are deleted. Each generation uses a unique timestamp-based ID and a shared new seed for `manhunt_<id>` (NORMAL), `manhunt_<id>_nether` (NETHER), and `manhunt_<id>_the_end` (THE_END). `/world resetgame` resets every online player's advancements, discovered recipes, inventory, enderchest, XP, effects, fire, health, hunger, saturation, exhaustion, and fall distance; it then moves players from the current three worlds to the saved waiting-lobby spawn, unloads those worlds, starts folder deletion asynchronously, and creates the next generation on the main thread. Recursive deletion also removes nested `advancements/` and `playerdata/` directories from the old match worlds. Nether and End portal events are routed within the active generation.
+Before creating the first match world, loaded stale `manhunt_*` worlds are unloaded and old matching folders are deleted. Each generation uses a unique timestamp-based ID and a shared new seed for `manhunt_<id>` (NORMAL), `manhunt_<id>_nether` (NETHER), and `manhunt_<id>_the_end` (THE_END). Match participant UUIDs are persisted in `plugins/VoiceNation-Manhunt/pending-resets.yml`; a UUID is removed only after `resetPlayerProgress` completes, so a restart during a match still resets participants when they next join. `/world resetgame` resets every online player's advancements, discovered recipes, inventory, enderchest, XP, effects, fire, health, hunger, saturation, exhaustion, and fall distance; it then moves players from the current three worlds to the saved waiting-lobby spawn, unloads those worlds, starts folder deletion asynchronously, and creates the next generation on the main thread. Recursive deletion also removes nested `advancements/` and `playerdata/` directories from the old match worlds. Nether and End portal events are routed within the active generation.
 
 `/world delete` protects `world`, `world_nether`, `world_the_end`, `waiting_lobby`, the configured waiting-lobby spawn world, and the active match worlds. World names are restricted to ASCII letters, digits, underscores, and hyphens.
 

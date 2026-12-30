@@ -3,7 +3,6 @@ package com.voicenation.manhunt.util;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextColor;
-import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.luckperms.api.LuckPermsProvider;
 import net.luckperms.api.model.user.User;
@@ -72,22 +71,102 @@ public final class RankMessageFormatter {
     }
 
     private static Component parsePrefix(JavaPlugin plugin, String prefix) {
+        String convertedPrefix = legacyToMiniMessage(prefix);
         try {
-            if (prefix.indexOf('<') >= 0 && prefix.indexOf('>') > prefix.indexOf('<')) {
-                return MINI_MESSAGE.deserialize(prefix);
+            if (convertedPrefix.indexOf('<') >= 0 && convertedPrefix.indexOf('>') > convertedPrefix.indexOf('<')) {
+                return MINI_MESSAGE.deserialize(convertedPrefix);
             }
-            if (prefix.indexOf('\u00a7') >= 0) {
-                return LegacyComponentSerializer.legacySection().deserialize(prefix);
-            }
-            if (containsLegacyAmpersandCode(prefix)) {
-                return LegacyComponentSerializer.legacyAmpersand().deserialize(prefix);
-            }
-            return Component.text(prefix);
+            return Component.text(convertedPrefix);
         } catch (RuntimeException exception) {
             plugin.getLogger().log(Level.WARNING,
                     "Could not parse a LuckPerms prefix; rendering it as plain text.", exception);
-            return Component.text(prefix);
+            return Component.text(convertedPrefix);
         }
+    }
+
+    private static String legacyToMiniMessage(String value) {
+        StringBuilder converted = new StringBuilder(value.length());
+        for (int index = 0; index < value.length();) {
+            char marker = value.charAt(index);
+            if ((marker != '&' && marker != '\u00a7') || index + 1 >= value.length()) {
+                converted.append(marker);
+                index++;
+                continue;
+            }
+
+            char code = Character.toLowerCase(value.charAt(index + 1));
+            if (code == '#' && index + 8 <= value.length()) {
+                String hex = value.substring(index + 2, index + 8);
+                if (isHex(hex)) {
+                    converted.append("<#").append(hex).append('>');
+                    index += 8;
+                    continue;
+                }
+            }
+            if (code == 'x') {
+                StringBuilder hex = new StringBuilder(6);
+                int cursor = index + 2;
+                boolean valid = true;
+                for (int digit = 0; digit < 6; digit++) {
+                    if (cursor + 1 >= value.length() || value.charAt(cursor) != marker
+                            || Character.digit(value.charAt(cursor + 1), 16) < 0) {
+                        valid = false;
+                        break;
+                    }
+                    hex.append(value.charAt(cursor + 1));
+                    cursor += 2;
+                }
+                if (valid) {
+                    converted.append("<#").append(hex).append('>');
+                    index = cursor;
+                    continue;
+                }
+            }
+
+            String tag = legacyTag(code);
+            if (tag == null) {
+                converted.append(marker).append(value.charAt(index + 1));
+            } else {
+                converted.append('<').append(tag).append('>');
+            }
+            index += 2;
+        }
+        return converted.toString();
+    }
+
+    private static String legacyTag(char code) {
+        return switch (code) {
+            case '0' -> "black";
+            case '1' -> "dark_blue";
+            case '2' -> "dark_green";
+            case '3' -> "dark_aqua";
+            case '4' -> "dark_red";
+            case '5' -> "dark_purple";
+            case '6' -> "gold";
+            case '7' -> "gray";
+            case '8' -> "dark_gray";
+            case '9' -> "blue";
+            case 'a' -> "green";
+            case 'b' -> "aqua";
+            case 'c' -> "red";
+            case 'd' -> "light_purple";
+            case 'e' -> "yellow";
+            case 'f' -> "white";
+            case 'k' -> "obfuscated";
+            case 'l' -> "bold";
+            case 'm' -> "strikethrough";
+            case 'n' -> "underlined";
+            case 'o' -> "italic";
+            case 'r' -> "reset";
+            default -> null;
+        };
+    }
+
+    private static boolean isHex(String value) {
+        for (int index = 0; index < value.length(); index++) {
+            if (Character.digit(value.charAt(index), 16) < 0) return false;
+        }
+        return true;
     }
 
     private static TextColor lastPrefixColor(String prefix) {
@@ -97,10 +176,17 @@ public final class RankMessageFormatter {
             if (current == '<') {
                 int end = prefix.indexOf('>', index + 1);
                 if (end < 0) break;
-                TextColor color = miniMessageColor(prefix.substring(index + 1, end));
+                String tag = prefix.substring(index + 1, end).trim();
+                if (tag.equalsIgnoreCase("reset")) last = NamedTextColor.GRAY;
+                TextColor color = miniMessageColor(tag);
                 if (color != null) last = color;
                 index = end + 1;
             } else if ((current == '\u00a7' || current == '&') && index + 1 < prefix.length()) {
+                if (Character.toLowerCase(prefix.charAt(index + 1)) == 'r') {
+                    last = NamedTextColor.GRAY;
+                    index += 2;
+                    continue;
+                }
                 LegacyColor legacy = legacyColor(prefix, index);
                 if (legacy != null) {
                     last = legacy.color();
@@ -203,16 +289,6 @@ public final class RankMessageFormatter {
             default -> null;
         };
         return color == null ? null : new LegacyColor(color, index + 2);
-    }
-
-    private static boolean containsLegacyAmpersandCode(String value) {
-        for (int index = 0; index + 1 < value.length(); index++) {
-            if (value.charAt(index) == '&'
-                    && "0123456789abcdefklmnorx#".indexOf(Character.toLowerCase(value.charAt(index + 1))) >= 0) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private record LegacyColor(TextColor color, int nextIndex) { }
