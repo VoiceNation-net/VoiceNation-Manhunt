@@ -19,6 +19,8 @@ import org.bukkit.entity.Mannequin;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.EnderDragon;
+import org.bukkit.entity.Display;
+import org.bukkit.entity.TextDisplay;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.FireworkMeta;
@@ -37,6 +39,7 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 
 public final class MatchManager {
@@ -65,6 +68,7 @@ public final class MatchManager {
     private final Set<UUID> livingHunters = ConcurrentHashMap.newKeySet();
 
     private volatile GameState gameState = GameState.WAITING;
+    private Consumer<GameState> stateChangeListener = ignored -> {};
     private MatchSettings matchSettings = new MatchSettings();
     private long matchStartedAt;
     private long matchEndedAt;
@@ -88,6 +92,12 @@ public final class MatchManager {
         return gameState;
     }
 
+    public void setStateChangeListener(Consumer<GameState> listener) {
+        requireMainThread();
+        stateChangeListener = java.util.Objects.requireNonNull(listener, "listener");
+        stateChangeListener.accept(gameState);
+    }
+
     public MatchSettings matchSettings() {
         return matchSettings;
     }
@@ -98,12 +108,12 @@ public final class MatchManager {
 
     public void countdownStarted() {
         requireMainThread();
-        if (gameState == GameState.WAITING) gameState = GameState.STARTING;
+        if (gameState == GameState.WAITING) transitionTo(GameState.STARTING);
     }
 
     public void countdownCancelled() {
         requireMainThread();
-        if (gameState == GameState.STARTING) gameState = GameState.WAITING;
+        if (gameState == GameState.STARTING) transitionTo(GameState.WAITING);
     }
 
     public boolean startMatch(List<Player> candidates, MatchSettings settings) {
@@ -115,7 +125,7 @@ public final class MatchManager {
         if (gameWorld == null) throw new IllegalStateException("The generated Manhunt world is not ready.");
         List<Player> players = candidates.stream().filter(Player::isOnline).toList();
         if (players.size() < queueManager.minPlayers()) {
-            gameState = GameState.WAITING;
+            transitionTo(GameState.WAITING);
             return false;
         }
 
@@ -146,7 +156,7 @@ public final class MatchManager {
             }
         } catch (RuntimeException failure) {
             clearMatchData();
-            gameState = GameState.WAITING;
+            transitionTo(GameState.WAITING);
             plugin.getLogger().log(Level.SEVERE, "Could not safely start the Manhunt match.", failure);
             worldManager.resetGameWorlds().whenComplete((ignored, resetFailure) -> {
                 if (resetFailure != null) {
@@ -161,7 +171,7 @@ public final class MatchManager {
         trackerCompassManager.clearMatchData();
         livingHunters.stream().map(Bukkit::getPlayer).filter(java.util.Objects::nonNull)
                 .forEach(trackerCompassManager::giveTracker);
-        gameState = GameState.WAITING_FOR_RUNNER;
+        transitionTo(GameState.WAITING_FOR_RUNNER);
         enforceHunterFreeze();
         matchStartedAt = 0;
         matchEndedAt = 0;
@@ -391,6 +401,8 @@ public final class MatchManager {
         frozenLocations.remove(playerId);
         if (gameState != GameState.WAITING_FOR_RUNNER && gameState != GameState.HEADSTART
                 && gameState != GameState.INGAME && gameState != GameState.PAUSED) return;
+        if (!hasPlayer(playerId)) return;
+        worldManager.markPlayersForReset(List.of(playerId));
         if (!isLivingParticipant(playerId)) return;
         Team team = teams.get(playerId);
         int timeoutSeconds = Math.max(1, plugin.getConfig().getInt("reconnect-timeout-seconds", 60));
@@ -465,7 +477,7 @@ public final class MatchManager {
             releaseIntoIngame();
             return;
         }
-        gameState = GameState.HEADSTART;
+        transitionTo(GameState.HEADSTART);
         headstartEndsAt = matchStartedAt + TimeUnit.SECONDS.toMillis(matchSettings.headstart().seconds());
         for (Player hunter : onlinePlayers(livingHunters)) applyHeadstartBlindness(hunter);
         enforceHunterFreeze();
@@ -496,32 +508,19 @@ public final class MatchManager {
             occupied.add(spawn);
         }
 
-        Location runnerCenter = averageLocation(world, runners, locations, center);
+        Location runnerCenter = runners.isEmpty() ? center.clone()
+                : locations.get(runners.get(0).getUniqueId()).clone();
         for (int index = 0; index < hunters.size(); index++) {
             double angle = 2.0 * Math.PI * index / hunters.size();
-            double x = runnerCenter.getX() + 5.0 * Math.cos(angle);
-            double z = runnerCenter.getZ() + 5.0 * Math.sin(angle);
-            Location spawn = worldManager.findHunterSpawnLocation(world, x, z, runnerCenter, occupied);
-            spawn.setDirection(runnerCenter.toVector().subtract(spawn.toVector()));
+            double x = runnerCenter.getX() + 4.0 * Math.cos(angle);
+            double z = runnerCenter.getZ() + 4.0 * Math.sin(angle);
+            Location spawn = worldManager.findHunterSpawnLocation(world, x, z, runnerCenter);
+            Location hunterEyes = spawn.clone().add(0, 1.62, 0);
+            Location runnerEyes = runnerCenter.clone().add(0, 1.62, 0);
+            spawn.setDirection(runnerEyes.toVector().subtract(hunterEyes.toVector()));
             locations.put(hunters.get(index).getUniqueId(), spawn);
-            occupied.add(spawn);
         }
         return locations;
-    }
-
-    private Location averageLocation(World world, List<Player> runners,
-                                     Map<UUID, Location> spawnLocations, Location fallback) {
-        if (runners.isEmpty()) return fallback.clone();
-        double x = 0;
-        double y = 0;
-        double z = 0;
-        for (Player runner : runners) {
-            Location location = spawnLocations.get(runner.getUniqueId());
-            x += location.getX();
-            y += location.getY();
-            z += location.getZ();
-        }
-        return new Location(world, x / runners.size(), y / runners.size(), z / runners.size());
     }
 
     private void applyHeadstartBlindness(Player hunter) {
@@ -534,7 +533,7 @@ public final class MatchManager {
     }
 
     private void releaseIntoIngame() {
-        gameState = GameState.INGAME;
+        transitionTo(GameState.INGAME);
         headstartEndsAt = 0;
         for (UUID hunterId : livingHunters) {
             Player hunter = Bukkit.getPlayer(hunterId);
@@ -601,7 +600,7 @@ public final class MatchManager {
     private void pauseMatch(Player departingPlayer, int timeoutSeconds) {
         if (gameState == GameState.PAUSED || gameState == GameState.ENDING) return;
         pausedFromState = gameState;
-        gameState = GameState.PAUSED;
+        transitionTo(GameState.PAUSED);
         pausedAt = System.currentTimeMillis();
         worldManager.setMatchDaylightCycle(false);
         frozenLocations.clear();
@@ -624,7 +623,7 @@ public final class MatchManager {
         long pauseDuration = System.currentTimeMillis() - pausedAt;
         if (matchStartedAt > 0) matchStartedAt += pauseDuration;
         if (headstartEndsAt > 0) headstartEndsAt += pauseDuration;
-        gameState = pausedFromState == null ? GameState.INGAME : pausedFromState;
+        transitionTo(pausedFromState == null ? GameState.INGAME : pausedFromState);
         if (gameState == GameState.HEADSTART || gameState == GameState.INGAME) {
             worldManager.setMatchDaylightCycle(true);
         }
@@ -636,7 +635,7 @@ public final class MatchManager {
 
     private void endMatch(Team winningTeam) {
         if (gameState == GameState.WAITING || gameState == GameState.STARTING || gameState == GameState.ENDING) return;
-        gameState = GameState.ENDING;
+        transitionTo(GameState.ENDING);
         matchEndedAt = System.currentTimeMillis();
         if (matchTask != null) {
             matchTask.cancel();
@@ -710,8 +709,13 @@ public final class MatchManager {
             Mannequin mannequin = (Mannequin) podium.spawnEntity(position, EntityType.MANNEQUIN);
             mannequin.setImmovable(true);
             mannequin.setInvulnerable(true);
-            mannequin.customName(Component.text(name));
-            mannequin.setCustomNameVisible(true);
+            mannequin.customName(null);
+            mannequin.setCustomNameVisible(false);
+            TextDisplay label = podium.spawn(position.clone().add(0, 2.15, 0), TextDisplay.class);
+            label.setBillboard(Display.Billboard.CENTER);
+            label.setSeeThrough(false);
+            label.setShadowed(true);
+            label.text(Component.text(name));
             loadWinnerProfile(mannequin, winnerId, name);
         }
         if (fireworkTask != null) fireworkTask.cancel();
@@ -751,6 +755,7 @@ public final class MatchManager {
 
     private void removePodiumMannequins(World podium) {
         for (Mannequin mannequin : podium.getEntitiesByClass(Mannequin.class)) mannequin.remove();
+        for (TextDisplay display : podium.getEntitiesByClass(TextDisplay.class)) display.remove();
     }
 
     private void announceWinner(Team winningTeam, List<UUID> winners) {
@@ -811,7 +816,7 @@ public final class MatchManager {
             headstartEndsAt = 0;
             pausedAt = 0;
             pausedFromState = null;
-            gameState = GameState.WAITING;
+            transitionTo(GameState.WAITING);
             queueManager.matchReset();
         }));
     }
@@ -930,6 +935,12 @@ public final class MatchManager {
     private void broadcast(String message) {
         Component component = MINI_MESSAGE.deserialize(PREFIX + message);
         for (Player player : Bukkit.getOnlinePlayers()) player.sendMessage(component);
+    }
+
+    private void transitionTo(GameState state) {
+        if (gameState == state) return;
+        gameState = state;
+        stateChangeListener.accept(state);
     }
 
     private void requireMainThread() {

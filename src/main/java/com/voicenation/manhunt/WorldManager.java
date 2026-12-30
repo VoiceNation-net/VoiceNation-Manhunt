@@ -446,41 +446,47 @@ public final class WorldManager implements Listener {
         throw new IllegalStateException("Could not create a safe spawn surface in world '" + world.getName() + "'.");
     }
 
-    public Location findHunterSpawnLocation(World world, double x, double z,
-                                            Location runnerCenter, List<Location> occupied) {
+    public Location findHunterSpawnLocation(World world, double x, double z, Location runnerCenter) {
         if (!Bukkit.isPrimaryThread()) {
             throw new IllegalStateException("Hunter spawn locations must be resolved on the main thread.");
         }
         if (world == null || runnerCenter == null || !world.equals(runnerCenter.getWorld())) {
             throw new IllegalArgumentException("Hunter and runner spawns must use the same world.");
         }
-        double horizontalDistance = Math.hypot(x - runnerCenter.getX(), z - runnerCenter.getZ());
-        if (horizontalDistance < 4.5 || horizontalDistance > 7.0) {
-            throw new IllegalArgumentException("Hunter spawns must remain within 4.5 to 7 blocks of the runners.");
-        }
-
-        Location safeSurface = safeSurfaceAt(world, x, z);
-        double safeHorizontalDistance = safeSurface == null ? 0
-                : Math.hypot(safeSurface.getX() - runnerCenter.getX(),
-                safeSurface.getZ() - runnerCenter.getZ());
-        if (safeSurface != null && safeHorizontalDistance >= 4.5 && safeHorizontalDistance <= 7.0
-                && safeSurface.distanceSquared(runnerCenter) <= 49.0
-                && isSeparated(safeSurface, occupied)) {
-            clearHunterSightline(world, runnerCenter, safeSurface);
-            return safeSurface;
+        if (!Double.isFinite(x) || !Double.isFinite(z)) {
+            throw new IllegalArgumentException("Spawn coordinates must be finite.");
         }
 
         int blockX = (int) Math.floor(x);
         int blockZ = (int) Math.floor(z);
+        int highestSolidY = world.getHighestBlockYAt(blockX, blockZ);
+        int safeGroundY = world.getMinHeight() - 1;
+        for (int groundY = highestSolidY; groundY >= world.getMinHeight(); groundY--) {
+            if (groundY + 2 >= world.getMaxHeight()) continue;
+            Block ground = world.getBlockAt(blockX, groundY, blockZ);
+            Block feet = world.getBlockAt(blockX, groundY + 1, blockZ);
+            Block head = world.getBlockAt(blockX, groundY + 2, blockZ);
+            Material groundType = ground.getType();
+            if (!groundType.isSolid() || ground.isLiquid() || isHazardous(groundType)
+                    || groundType.name().endsWith("_LEAVES")) continue;
+            if (!feet.getType().isAir() || !head.getType().isAir()) continue;
+            safeGroundY = groundY;
+            break;
+        }
+        int naturalFeetY = safeGroundY + 1;
+        if (safeGroundY >= world.getMinHeight()
+                && Math.abs(naturalFeetY - runnerCenter.getY()) <= 4.0) {
+            Location spawn = new Location(world, x, naturalFeetY, z);
+            clearHunterSightline(world, runnerCenter, spawn);
+            return spawn;
+        }
+
         int feetY = runnerCenter.getBlockY();
         int supportY = feetY - 1;
         if (supportY < world.getMinHeight() || feetY + 1 >= world.getMaxHeight()) {
             throw new IllegalStateException("The runners' height cannot support a safe hunter spawn.");
         }
         Location fallback = new Location(world, x, feetY, z);
-        if (!isSeparated(fallback, occupied)) {
-            throw new IllegalStateException("Hunter spawn slots overlap at the runners' position.");
-        }
         Material support = world.getEnvironment() == World.Environment.NORMAL
                 ? Material.GRASS_BLOCK : Material.STONE;
         world.getBlockAt(blockX, supportY, blockZ).setType(support, false);

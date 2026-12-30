@@ -77,13 +77,9 @@ public final class MatchListener implements Listener {
         var anchor = matchManager.frozenLocation(player.getUniqueId());
         if (anchor != null) {
             Location destination = anchor.clone();
-            boolean lockLook = matchManager.gameState() == MatchManager.GameState.ENDING;
-            if (!lockLook) {
-                destination.setYaw(event.getTo().getYaw());
-                destination.setPitch(event.getTo().getPitch());
-            }
-            if (hasPositionChanged(event.getTo(), destination)
-                    || lockLook && hasLookChanged(event.getTo(), destination)) {
+            destination.setYaw(event.getTo().getYaw());
+            destination.setPitch(event.getTo().getPitch());
+            if (hasPositionChanged(event.getTo(), destination)) {
                 event.setTo(destination);
             }
             return;
@@ -107,7 +103,8 @@ public final class MatchListener implements Listener {
         if (matchManager.gameState() == MatchManager.GameState.WAITING_FOR_RUNNER
                 && worldManager.isGameWorld(player.getWorld()) && event.getClickedBlock() != null) {
             event.setCancelled(true);
-            return;
+            if (event.getHand() != org.bukkit.inventory.EquipmentSlot.HAND
+                    || !trackerCompassManager.isTracker(event.getItem())) return;
         }
         if (worldManager.isPodiumWorld(player.getWorld()) || matchManager.isPaused()) {
             event.setCancelled(true);
@@ -140,7 +137,8 @@ public final class MatchListener implements Listener {
         if (matchManager.gameState() == MatchManager.GameState.WAITING_FOR_RUNNER
                 && worldManager.isGameWorld(player.getWorld())) {
             event.setCancelled(true);
-            return;
+            if (event.getHand() != org.bukkit.inventory.EquipmentSlot.HAND
+                    || !trackerCompassManager.isTracker(player.getInventory().getItem(event.getHand()))) return;
         }
         if (worldManager.isPodiumWorld(player.getWorld()) || matchManager.isPaused()) {
             event.setCancelled(true);
@@ -224,9 +222,7 @@ public final class MatchListener implements Listener {
         var anchor = matchManager.frozenLocation(player.getUniqueId());
         if (anchor != null && (event.getTo() == null || event.getTo().getWorld() == null
                 || !event.getTo().getWorld().equals(anchor.getWorld())
-                || event.getTo().distanceSquared(anchor) > 0.0001
-                || matchManager.gameState() == MatchManager.GameState.ENDING
-                && hasLookChanged(event.getTo(), anchor))) {
+                || event.getTo().distanceSquared(anchor) > 0.0001)) {
             event.setCancelled(true);
             return;
         }
@@ -384,10 +380,6 @@ public final class MatchListener implements Listener {
     private boolean hasPositionChanged(org.bukkit.Location from, org.bukkit.Location to) {
         return !from.getWorld().equals(to.getWorld())
                 || from.getX() != to.getX() || from.getY() != to.getY() || from.getZ() != to.getZ();
-    }
-
-    private boolean hasLookChanged(org.bukkit.Location first, org.bukkit.Location second) {
-        return first.getYaw() != second.getYaw() || first.getPitch() != second.getPitch();
     }
 
     private boolean isSpectatorTool(ItemStack item) {

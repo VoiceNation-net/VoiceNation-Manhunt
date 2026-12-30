@@ -62,7 +62,10 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     private ManhuntExpansion expansion;
     private TabHook tabHook;
     private BukkitTask playtimeSyncTask;
+    private BukkitTask matchStateSyncTask;
     private CompletableFuture<World> worldInitialization;
+    private String lastReportedMatchState;
+    private long lastMatchStateSentAt;
 
     @Override
     public ChunkGenerator getDefaultWorldGenerator(String worldName, String id) {
@@ -99,6 +102,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         lobbyQueueManager = new LobbyQueueManager(this);
         database = new DatabaseManager(this);
         matchManager = new MatchManager(this, worldManager, database, lobbyQueueManager);
+        matchManager.setStateChangeListener(this::publishMatchState);
         lobbyQueueManager.attachMatchManager(matchManager);
         lobbyGuiListener = new LobbyGuiListener(this, lobbyQueueManager);
         protectionListener = new WaitingLobbyProtectionListener(this, worldManager, lobbyGuiListener);
@@ -163,6 +167,8 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
 
         Bukkit.getScheduler().runTask(this, this::registerAvailableIntegrations);
         Bukkit.getScheduler().runTask(this, lobbyGuiListener::refreshOnlineHotbars);
+        matchStateSyncTask = Bukkit.getScheduler().runTaskTimer(this,
+                () -> publishMatchState(matchManager.gameState()), 20L, 20L);
         getLogger().info("VoiceNation-Manhunt v" + getDescription().getVersion() + " enabled.");
     }
 
@@ -201,6 +207,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     @Override
     public void onDisable() {
         if (playtimeSyncTask != null) playtimeSyncTask.cancel();
+        if (matchStateSyncTask != null) matchStateSyncTask.cancel();
         if (tabHook != null) tabHook.close();
         if (matchManager != null) matchManager.shutdown();
         if (lobbyQueueManager != null) lobbyQueueManager.shutdown();
@@ -254,6 +261,25 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
             if (failure != null) getLogger().log(Level.WARNING,
                     "Could not synchronize playtime for " + player.getName() + ".", failure);
         });
+    }
+
+    private void publishMatchState(MatchManager.GameState state) {
+        String stateName = state.name();
+        boolean stateChanged = !stateName.equals(lastReportedMatchState);
+        long now = System.currentTimeMillis();
+        if (!stateChanged && now - lastMatchStateSentAt < 1_000L) return;
+        List<Player> carriers = List.copyOf(Bukkit.getOnlinePlayers());
+        if (carriers.isEmpty()) return;
+
+        boolean sent = false;
+        int carrierCount = stateChanged ? carriers.size() : 1;
+        for (int index = 0; index < carrierCount; index++) {
+            sent |= sendCore(carriers.get(index), "MATCH_STATE", stateName);
+        }
+        if (sent) {
+            lastReportedMatchState = stateName;
+            lastMatchStateSentAt = now;
+        }
     }
 
     private long playtimeSeconds(Player player) {
@@ -349,18 +375,20 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
                 Long.toString(playtimeSeconds(player)));
     }
 
-    private void sendCore(Player player, String action, String... values) {
-        if (!player.isOnline()) return;
+    private boolean sendCore(Player player, String action, String... values) {
+        if (!player.isOnline()) return false;
         try (ByteArrayOutputStream bytes = new ByteArrayOutputStream();
              DataOutputStream output = new DataOutputStream(bytes)) {
             output.writeUTF(action);
             output.writeInt(values.length);
             for (String value : values) output.writeUTF(value);
             player.sendPluginMessage(this, CORE_CHANNEL, bytes.toByteArray());
+            return true;
         } catch (IOException exception) {
             getLogger().log(Level.WARNING, "Could not send VoiceNation-Core message.", exception);
         } catch (IllegalArgumentException | IllegalStateException exception) {
             getLogger().log(Level.FINE, "Could not send VoiceNation-Core message after disconnect.", exception);
         }
+        return false;
     }
 }

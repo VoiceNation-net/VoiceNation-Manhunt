@@ -64,19 +64,24 @@ public final class TrackerCompassManager {
     }
 
     public void updateTracker(Player hunter) {
+        if (!consumeCooldown(hunter)) return;
+        updateTrackerTarget(hunter);
+    }
+
+    private boolean consumeCooldown(Player hunter) {
         long now = System.currentTimeMillis();
         long availableAt = updateCooldowns.getOrDefault(hunter.getUniqueId(), 0L);
         if (availableAt > now) {
             long remainingMillis = availableAt - now;
             long remainingTenths = (remainingMillis + 99L) / 100L;
-            hunter.sendActionBar(MINI_MESSAGE.deserialize("<red>Tracker recharging (<white>"
+            hunter.sendActionBar(MINI_MESSAGE.deserialize("<red>Please wait briefly (<white>"
                     + String.format(java.util.Locale.ROOT, "%.1f", remainingTenths / 10.0)
                     + "s</white>)...</red>"));
-            return;
+            return false;
         }
-        if (!updateTrackerTarget(hunter)) return;
-        updateCooldowns.put(hunter.getUniqueId(), now + 3_000L);
-        hunter.setCooldown(Material.COMPASS, 60);
+        updateCooldowns.put(hunter.getUniqueId(), now + 1_000L);
+        hunter.setCooldown(Material.COMPASS, 20);
+        return true;
     }
 
     private boolean updateTrackerTarget(Player hunter) {
@@ -95,6 +100,7 @@ public final class TrackerCompassManager {
     }
 
     public void cycleTarget(Player hunter) {
+        if (!consumeCooldown(hunter)) return;
         List<Player> runners = matchManager.livingRunners().stream()
                 .sorted(Comparator.comparing(Player::getName, String.CASE_INSENSITIVE_ORDER))
                 .toList();
