@@ -207,11 +207,7 @@ public final class WorldManager implements Listener {
         }
         for (World world : new World[] {currentGameWorld, currentNetherWorld, currentEndWorld}) {
             if (world == null) continue;
-            world.setTime(0L);
-            world.setFullTime(0L);
-            world.setStorm(false);
-            world.setThundering(false);
-            world.setClearWeatherDuration(20 * 60 * 15);
+            resetOverworldClockAndWeather(world, 0L, true);
             world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, true);
             world.setGameRule(GameRule.DO_WEATHER_CYCLE, true);
         }
@@ -535,7 +531,7 @@ public final class WorldManager implements Listener {
         world.setGameRule(GameRule.DO_FIRE_TICK, false);
         world.setGameRule(GameRule.ANNOUNCE_ADVANCEMENTS, false);
         world.setGameRule(GameRule.LOCATOR_BAR, false);
-        world.setTime(6000);
+        resetOverworldClockAndWeather(world, 6000L, false);
     }
 
     private void teleportAndUnloadOrphanedGameWorlds() {
@@ -612,15 +608,32 @@ public final class WorldManager implements Listener {
         World world = new WorldCreator(name).environment(environment).type(type).seed(seed).createWorld();
         if (world == null) throw new IllegalStateException("Could not create match world '" + name + "'.");
         world.getWorldBorder().reset();
-        world.setTime(0L);
-        world.setFullTime(0L);
-        world.setStorm(false);
-        world.setThundering(false);
-        world.setClearWeatherDuration(20 * 60 * 15);
+        resetOverworldClockAndWeather(world, 0L, true);
         world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, false);
         world.setGameRule(GameRule.DO_WEATHER_CYCLE, false);
         world.setGameRule(GameRule.LOCATOR_BAR, false);
         return world;
+    }
+
+    private void resetOverworldClockAndWeather(World world, long time, boolean setFullTime) {
+        if (world.getEnvironment() != World.Environment.NORMAL) return;
+
+        try {
+            world.setTime(time);
+            if (setFullTime) world.setFullTime(time);
+        } catch (IllegalArgumentException exception) {
+            plugin.getLogger().log(Level.WARNING, "Could not reset the clock for world '"
+                    + world.getName() + "'.", exception);
+        }
+
+        try {
+            world.setStorm(false);
+            world.setThundering(false);
+            world.setClearWeatherDuration(20 * 60 * 15);
+        } catch (IllegalArgumentException exception) {
+            plugin.getLogger().log(Level.WARNING, "Could not reset the weather for world '"
+                    + world.getName() + "'.", exception);
+        }
     }
 
     private long nextMatchId() {
