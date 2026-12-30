@@ -38,7 +38,7 @@ public final class WorldCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         if (args.length == 0) {
-            send(sender, "Usage: <#FF55FF>/world create|tp|list|setspawn|resetgame|delete");
+            send(sender, "Usage: <#FF55FF>/world create|tp|list|setspawn|setpodium|resetgame|delete");
             return true;
         }
 
@@ -47,10 +47,11 @@ public final class WorldCommand implements CommandExecutor, TabCompleter {
             case "tp" -> teleport(sender, args);
             case "list" -> list(sender, args);
             case "setspawn" -> setSpawn(sender, args);
+            case "setpodium" -> setPodium(sender, args);
             case "resetgame" -> resetGame(sender, args);
             case "delete" -> delete(sender, args);
             default -> {
-                send(sender, "Usage: <#FF55FF>/world create|tp|list|setspawn|resetgame|delete");
+                send(sender, "Usage: <#FF55FF>/world create|tp|list|setspawn|setpodium|resetgame|delete");
                 yield true;
             }
         };
@@ -60,7 +61,7 @@ public final class WorldCommand implements CommandExecutor, TabCompleter {
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (!sender.hasPermission(PERMISSION)) return List.of();
         if (args.length == 1) {
-            return filter(List.of("create", "tp", "list", "setspawn", "resetgame", "delete"), args[0]);
+            return filter(List.of("create", "tp", "list", "setspawn", "setpodium", "resetgame", "delete"), args[0]);
         }
         String subcommand = args[0].toLowerCase(Locale.ROOT);
         if (args.length == 2 && subcommand.equals("tp")) {
@@ -139,11 +140,27 @@ public final class WorldCommand implements CommandExecutor, TabCompleter {
             send(sender, "Usage: <#FF55FF>/world setspawn");
             return true;
         }
+
         if (!(sender instanceof Player player)) return playerOnly(sender);
         try {
             worlds.setWaitingLobbySpawn(player.getLocation());
             send(sender, "Saved the waiting-lobby spawn in <#FF55FF>"
                     + MINI_MESSAGE.escapeTags(player.getWorld().getName()) + "</#FF55FF>.");
+        } catch (IllegalArgumentException exception) {
+            send(sender, "<#E03CE0>" + exception.getMessage());
+        }
+        return true;
+    }
+
+    private boolean setPodium(CommandSender sender, String[] args) {
+        if (args.length != 1) {
+            send(sender, "Usage: <#FF55FF>/world setpodium");
+            return true;
+        }
+        if (!(sender instanceof Player player)) return playerOnly(sender);
+        try {
+            worlds.setPodiumViewerSpawn(player.getLocation());
+            send(sender, "Saved the podium viewer spawn.");
         } catch (IllegalArgumentException exception) {
             send(sender, "<#E03CE0>" + exception.getMessage());
         }

@@ -32,6 +32,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
@@ -46,10 +47,11 @@ public final class WorldManager implements Listener {
     private static final double MIN_SPAWN_SEPARATION = 1.5;
     private static final String MATCH_PREFIX = "manhunt_";
     private static final String WAITING_LOBBY = "waiting_lobby";
+    private static final String PODIUM_WORLD = "podium_world";
     private static final String WORLD_NAME_PATTERN = "[A-Za-z0-9_-]+";
     private static final List<String> LEGACY_WORLDS = List.of("world", "world_nether", "world_the_end");
     private static final List<String> PROTECTED_WORLDS =
-            List.of("world", "world_nether", "world_the_end", WAITING_LOBBY,
+            List.of("world", "world_nether", "world_the_end", WAITING_LOBBY, PODIUM_WORLD,
                     "waiting_lobby_nether", "waiting_lobby_the_end");
     private static final List<String> WAITING_LOBBY_DIMENSION_WORLDS =
             List.of("waiting_lobby_nether", "waiting_lobby_the_end");
@@ -63,6 +65,7 @@ public final class WorldManager implements Listener {
     private final Set<String> deletingWorlds = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final Set<UUID> pendingResetUuids = ConcurrentHashMap.newKeySet();
     private World waitingLobby;
+    private World podiumWorld;
     private volatile World currentGameWorld;
     private volatile World currentNetherWorld;
     private volatile World currentEndWorld;
@@ -78,6 +81,7 @@ public final class WorldManager implements Listener {
         if (initialization != null) return initialization;
         try {
             waitingLobby = loadWaitingLobby();
+            podiumWorld = loadPodiumWorld();
             unloadWaitingLobbyDimensions();
             teleportAndUnloadOrphanedGameWorlds();
             List<String> unloadedLegacyWorlds = LEGACY_WORLDS.stream()
@@ -214,9 +218,74 @@ public final class WorldManager implements Listener {
         }
     }
 
+    public void setMatchDaylightCycle(boolean enabled) {
+        if (!Bukkit.isPrimaryThread()) {
+            throw new IllegalStateException("Match world rules must be updated on the main thread.");
+        }
+        for (World world : new World[] {currentGameWorld, currentNetherWorld, currentEndWorld}) {
+            if (world != null) world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, enabled);
+        }
+    }
+
+    public void teleportPlayersToWaitingLobby() {
+        if (!Bukkit.isPrimaryThread()) {
+            throw new IllegalStateException("Players must be teleported on the main thread.");
+        }
+        Location destination = getWaitingLobbySpawn();
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (!player.teleport(destination)) {
+                throw new IllegalStateException("Could not return " + player.getName() + " to waiting_lobby.");
+            }
+        }
+    }
+
     public World getWaitingLobby() {
         if (waitingLobby == null) throw new IllegalStateException("The waiting lobby is not loaded yet.");
         return waitingLobby;
+    }
+
+    public World getPodiumWorld() {
+        if (podiumWorld == null) throw new IllegalStateException("The podium world is not loaded yet.");
+        return podiumWorld;
+    }
+
+    public boolean isPodiumWorld(World world) {
+        return world != null && world.equals(podiumWorld);
+    }
+
+    public Location getPodiumViewerSpawn() {
+        var section = plugin.getConfig().getConfigurationSection("podium-viewer-spawn");
+        if (section == null) return new Location(getPodiumWorld(), 0.5, 64.0, 0.5, 0f, 0f);
+        return new Location(getPodiumWorld(), section.getDouble("x", 0.5), section.getDouble("y", 64.0),
+                section.getDouble("z", 0.5), (float) section.getDouble("yaw", 0.0),
+                (float) section.getDouble("pitch", 0.0));
+    }
+
+    public List<Location> getPodiumPositions() {
+        List<Location> positions = new ArrayList<>();
+        for (Map<?, ?> position : plugin.getConfig().getMapList("podium-positions")) {
+            positions.add(new Location(getPodiumWorld(), number(position.get("x"), 0.5),
+                    number(position.get("y"), 66.0), number(position.get("z"), 8.5),
+                    (float) number(position.get("yaw"), 180.0), (float) number(position.get("pitch"), 0.0)));
+        }
+        if (positions.isEmpty()) {
+            positions.add(new Location(getPodiumWorld(), 0.5, 66.0, 8.5, 180f, 0f));
+            positions.add(new Location(getPodiumWorld(), 2.5, 65.0, 8.5, 180f, 0f));
+            positions.add(new Location(getPodiumWorld(), -1.5, 64.0, 8.5, 180f, 0f));
+        }
+        return List.copyOf(positions);
+    }
+
+    public void setPodiumViewerSpawn(Location location) {
+        if (location == null || !isPodiumWorld(location.getWorld())) {
+            throw new IllegalArgumentException("The podium viewer spawn must be in podium_world.");
+        }
+        plugin.getConfig().set("podium-viewer-spawn.x", location.getX());
+        plugin.getConfig().set("podium-viewer-spawn.y", location.getY());
+        plugin.getConfig().set("podium-viewer-spawn.z", location.getZ());
+        plugin.getConfig().set("podium-viewer-spawn.yaw", location.getYaw());
+        plugin.getConfig().set("podium-viewer-spawn.pitch", location.getPitch());
+        plugin.saveConfig();
     }
 
     public List<World> listableWorlds() {
@@ -533,6 +602,64 @@ public final class WorldManager implements Listener {
         }
         prepareVoidWorld(world);
         return world;
+    }
+
+    private World loadPodiumWorld() {
+        Path worldFolder = resolveWorldFolder(PODIUM_WORLD);
+        boolean newlyCreated = Bukkit.getWorld(PODIUM_WORLD) == null && !Files.exists(worldFolder);
+        World world = Bukkit.getWorld(PODIUM_WORLD);
+        if (world == null) {
+            world = new WorldCreator(PODIUM_WORLD)
+                    .environment(World.Environment.NORMAL)
+                    .type(WorldType.FLAT)
+                    .generator(new VoidChunkGenerator())
+                    .createWorld();
+        }
+        if (world == null) throw new IllegalStateException("Could not load or create podium_world.");
+        podiumWorld = world;
+        if (!(world.getGenerator() instanceof VoidChunkGenerator)) {
+            plugin.getLogger().warning("podium_world is loaded without VoiceNation-Manhunt's VoidChunkGenerator.");
+        }
+        preparePodiumWorld(world);
+        if (newlyCreated) buildPodium(world);
+        return world;
+    }
+
+    private void preparePodiumWorld(World world) {
+        world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, false);
+        world.setGameRule(GameRule.DO_WEATHER_CYCLE, false);
+        world.setGameRule(GameRule.DO_MOB_SPAWNING, false);
+        world.setGameRule(GameRule.DO_FIRE_TICK, false);
+        world.setGameRule(GameRule.LOCATOR_BAR, false);
+        resetOverworldClockAndWeather(world, 18000L, true);
+    }
+
+    private void buildPodium(World world) {
+        for (int x = -4; x <= 4; x++) {
+            for (int z = -3; z <= 3; z++) {
+                world.getBlockAt(x, 63, z).setType(Material.QUARTZ_BLOCK, false);
+            }
+        }
+        List<Location> positions = getPodiumPositions();
+        for (int index = 0; index < positions.size(); index++) {
+            Location position = positions.get(index);
+            int x = position.getBlockX();
+            int y = position.getBlockY() - 1;
+            int z = position.getBlockZ();
+            Material podiumMaterial = switch (index) {
+                case 0 -> Material.GOLD_BLOCK;
+                case 1 -> Material.IRON_BLOCK;
+                default -> Material.COPPER_BLOCK;
+            };
+            world.getBlockAt(x, y, z).setType(podiumMaterial, false);
+            world.getBlockAt(x, y + 1, z).setType(Material.AIR, false);
+            world.getBlockAt(x, y + 2, z).setType(Material.AIR, false);
+        }
+        world.setSpawnLocation(0, 64, 0);
+    }
+
+    private double number(Object value, double fallback) {
+        return value instanceof Number number ? number.doubleValue() : fallback;
     }
 
     private void prepareVoidWorld(World world) {

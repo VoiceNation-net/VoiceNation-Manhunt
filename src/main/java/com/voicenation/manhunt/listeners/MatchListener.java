@@ -9,6 +9,7 @@ import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Entity;
@@ -23,11 +24,13 @@ import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -66,9 +69,27 @@ public final class MatchListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPlayerMove(PlayerMoveEvent event) {
         Player player = event.getPlayer();
-        if (!worldManager.isGameWorld(player.getWorld()) || event.getTo() == null) return;
+        if (event.getTo() == null) return;
+        if (worldManager.isPodiumWorld(player.getWorld()) && event.getTo().getY() < -64.0) {
+            event.setTo(worldManager.getPodiumViewerSpawn());
+            return;
+        }
+        var anchor = matchManager.frozenLocation(player.getUniqueId());
+        if (anchor != null) {
+            Location destination = anchor.clone();
+            destination.setYaw(event.getTo().getYaw());
+            destination.setPitch(event.getTo().getPitch());
+            if (hasPositionChanged(event.getFrom(), destination)) event.setTo(destination);
+            return;
+        }
+        if (!worldManager.isGameWorld(player.getWorld())) return;
         if (matchManager.isFrozenHunter(player.getUniqueId())) {
-            if (hasPositionChanged(event.getFrom(), event.getTo())) event.setCancelled(true);
+            if (hasPositionChanged(event.getFrom(), event.getTo())) {
+                var spawn = matchManager.hunterSpawn(player.getUniqueId());
+                spawn.setYaw(event.getTo().getYaw());
+                spawn.setPitch(event.getTo().getPitch());
+                event.setTo(spawn);
+            }
             return;
         }
         matchManager.runnerMoved(player, event.getTo());
@@ -77,6 +98,10 @@ public final class MatchListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onPlayerInteract(PlayerInteractEvent event) {
         Player player = event.getPlayer();
+        if (worldManager.isPodiumWorld(player.getWorld()) || matchManager.isPaused()) {
+            event.setCancelled(true);
+            return;
+        }
         if (!matchManager.hasPlayer(player.getUniqueId())) return;
         if (event.getHand() != org.bukkit.inventory.EquipmentSlot.HAND) return;
         ItemStack item = event.getItem();
@@ -101,6 +126,10 @@ public final class MatchListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onPlayerInteractEntity(PlayerInteractEntityEvent event) {
         Player player = event.getPlayer();
+        if (worldManager.isPodiumWorld(player.getWorld()) || matchManager.isPaused()) {
+            event.setCancelled(true);
+            return;
+        }
         if (!matchManager.hasPlayer(player.getUniqueId())) return;
         if (event.getHand() != org.bukkit.inventory.EquipmentSlot.HAND) return;
         ItemStack item = player.getInventory().getItem(event.getHand());
@@ -117,6 +146,10 @@ public final class MatchListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onEntityDamage(EntityDamageByEntityEvent event) {
+        if (worldManager.isPodiumWorld(event.getEntity().getWorld()) || matchManager.isPaused()) {
+            event.setCancelled(true);
+            return;
+        }
         Player attacker = attackingPlayer(event.getDamager());
         if (attacker != null && matchManager.isFrozenHunter(attacker.getUniqueId())) {
             event.setCancelled(true);
@@ -135,23 +168,36 @@ public final class MatchListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onEntityDamage(EntityDamageEvent event) {
         if (event instanceof EntityDamageByEntityEvent) return;
+        if (worldManager.isPodiumWorld(event.getEntity().getWorld()) || matchManager.isPaused()) {
+            event.setCancelled(true);
+            return;
+        }
         if (event.getEntity() instanceof Player victim
                 && matchManager.isFrozenHunter(victim.getUniqueId())) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onBlockBreak(org.bukkit.event.block.BlockBreakEvent event) {
-        if (matchManager.isFrozenHunter(event.getPlayer().getUniqueId())) event.setCancelled(true);
+        if (worldManager.isPodiumWorld(event.getBlock().getWorld()) || matchManager.isPaused()
+                || matchManager.isFrozenHunter(event.getPlayer().getUniqueId())) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onBlockPlace(org.bukkit.event.block.BlockPlaceEvent event) {
-        if (matchManager.isFrozenHunter(event.getPlayer().getUniqueId())) event.setCancelled(true);
+        if (worldManager.isPodiumWorld(event.getBlock().getWorld()) || matchManager.isPaused()
+                || matchManager.isFrozenHunter(event.getPlayer().getUniqueId())) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onTeleport(PlayerTeleportEvent event) {
         Player player = event.getPlayer();
+        var anchor = matchManager.frozenLocation(player.getUniqueId());
+        if (anchor != null && (event.getTo() == null || event.getTo().getWorld() == null
+                || !event.getTo().getWorld().equals(anchor.getWorld())
+                || event.getTo().distanceSquared(anchor) > 0.0001)) {
+            event.setCancelled(true);
+            return;
+        }
         if (!matchManager.isFrozenHunter(player.getUniqueId()) || event.getTo() == null) return;
         var spawn = matchManager.hunterSpawn(player.getUniqueId());
         if (event.getTo().getWorld() == null || !event.getTo().getWorld().equals(spawn.getWorld())
@@ -163,7 +209,15 @@ public final class MatchListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onVehicleEnter(VehicleEnterEvent event) {
         if (event.getEntered() instanceof Player player
-                && matchManager.isFrozenHunter(player.getUniqueId())) event.setCancelled(true);
+                && (matchManager.isPaused() || worldManager.isPodiumWorld(player.getWorld())
+                || matchManager.isFrozenHunter(player.getUniqueId()))) event.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+    public void onGameModeChange(PlayerGameModeChangeEvent event) {
+        if (matchManager.isPaused() || worldManager.isPodiumWorld(event.getPlayer().getWorld())) {
+            event.setCancelled(true);
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -188,6 +242,11 @@ public final class MatchListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onPlayerRespawn(PlayerRespawnEvent event) {
         Player player = event.getPlayer();
+        if (matchManager.gameState() == MatchManager.GameState.ENDING) {
+            event.setRespawnLocation(worldManager.getPodiumViewerSpawn());
+            Bukkit.getScheduler().runTask(plugin, () -> matchManager.preparePodiumViewer(player));
+            return;
+        }
         Team team = matchManager.team(player.getUniqueId());
         if (team != Team.HUNTER && team != Team.SPECTATOR) return;
         var spawn = team == Team.HUNTER
@@ -211,11 +270,25 @@ public final class MatchListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onPlayerDrop(PlayerDropItemEvent event) {
         ItemStack dropped = event.getItemDrop().getItemStack();
-        if (trackerCompassManager.isTracker(dropped) || isSpectatorTool(dropped)) event.setCancelled(true);
+        if (worldManager.isPodiumWorld(event.getPlayer().getWorld()) || matchManager.isPaused()
+                || trackerCompassManager.isTracker(dropped) || isSpectatorTool(dropped)) event.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+    public void onItemPickup(EntityPickupItemEvent event) {
+        if (event.getEntity() instanceof Player player
+                && (matchManager.isPaused() || worldManager.isPodiumWorld(player.getWorld()))) {
+            event.setCancelled(true);
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onInventoryClick(InventoryClickEvent event) {
+        if (event.getWhoClicked() instanceof Player player
+                && (matchManager.isPaused() || worldManager.isPodiumWorld(player.getWorld()))) {
+            event.setCancelled(true);
+            return;
+        }
         if (!(event.getWhoClicked() instanceof Player player)
                 || !(event.getView().getTopInventory().getHolder() instanceof SpectatorMenuHolder)) return;
         event.setCancelled(true);
@@ -246,6 +319,11 @@ public final class MatchListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onInventoryDrag(InventoryDragEvent event) {
+        if (event.getWhoClicked() instanceof Player player
+                && (matchManager.isPaused() || worldManager.isPodiumWorld(player.getWorld()))) {
+            event.setCancelled(true);
+            return;
+        }
         if (event.getView().getTopInventory().getHolder() instanceof SpectatorMenuHolder) {
             event.setCancelled(true);
         }

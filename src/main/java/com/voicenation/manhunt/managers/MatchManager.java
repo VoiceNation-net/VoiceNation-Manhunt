@@ -3,17 +3,25 @@ package com.voicenation.manhunt.managers;
 import com.voicenation.manhunt.VoiceNationManhunt;
 import com.voicenation.manhunt.WorldManager;
 import com.voicenation.manhunt.database.DatabaseManager;
-import com.voicenation.manhunt.managers.LobbyQueueManager.RoleChoice;
+import io.papermc.paper.datacomponent.item.ResolvableProfile;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
+import org.bukkit.Color;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
+import org.bukkit.FireworkEffect;
+import org.bukkit.Sound;
 import org.bukkit.World;
+import org.bukkit.entity.Firework;
+import org.bukkit.entity.Mannequin;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.EnderDragon;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.inventory.meta.FireworkMeta;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
@@ -26,12 +34,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 
 public final class MatchManager {
-    public enum GameState { WAITING, STARTING, WAITING_FOR_RUNNER, HEADSTART, INGAME, ENDING }
+    public enum GameState { WAITING, STARTING, WAITING_FOR_RUNNER, HEADSTART, INGAME, PAUSED, ENDING }
     public enum Team { SPEEDRUNNER, HUNTER, SPECTATOR }
 
     private static final String PREFIX =
@@ -48,6 +57,10 @@ public final class MatchManager {
     private final Map<UUID, String> playerNames = new ConcurrentHashMap<>();
     private final Map<UUID, Location> runnerSpawns = new HashMap<>();
     private final Map<UUID, Location> hunterSpawns = new HashMap<>();
+    private final Map<UUID, ReconnectSnapshot> reconnectSessions = new HashMap<>();
+    private final Map<UUID, BukkitTask> reconnectExpiryTasks = new HashMap<>();
+    private final Map<UUID, Location> frozenLocations = new HashMap<>();
+    private final Map<UUID, Location> podiumFrozenLocations = new HashMap<>();
     private final Set<UUID> livingRunners = ConcurrentHashMap.newKeySet();
     private final Set<UUID> livingHunters = ConcurrentHashMap.newKeySet();
 
@@ -56,8 +69,11 @@ public final class MatchManager {
     private long matchStartedAt;
     private long matchEndedAt;
     private long headstartEndsAt;
+    private long pausedAt;
+    private GameState pausedFromState;
     private BukkitTask matchTask;
     private BukkitTask resetTask;
+    private BukkitTask fireworkTask;
 
     public MatchManager(VoiceNationManhunt plugin, WorldManager worldManager,
                         DatabaseManager database, LobbyQueueManager queueManager) {
@@ -150,6 +166,8 @@ public final class MatchManager {
         matchStartedAt = 0;
         matchEndedAt = 0;
         headstartEndsAt = 0;
+        pausedAt = 0;
+        pausedFromState = null;
         broadcast("<yellow>Manhunt is ready. Speedrunners move first to release the Hunters.</yellow>");
         matchTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickMatch, 20L, 20L);
         return true;
@@ -177,6 +195,66 @@ public final class MatchManager {
 
     public boolean isLivingParticipant(UUID playerId) {
         return livingRunners.contains(playerId) || livingHunters.contains(playerId);
+    }
+
+    public boolean isPaused() {
+        return gameState == GameState.PAUSED;
+    }
+
+    public Location frozenLocation(UUID playerId) {
+        Location location = gameState == GameState.ENDING
+                ? podiumFrozenLocations.get(playerId) : frozenLocations.get(playerId);
+        return location == null ? null : location.clone();
+    }
+
+    public boolean tryRejoin(Player player, boolean notify) {
+        requireMainThread();
+        UUID playerId = player.getUniqueId();
+        ReconnectSnapshot snapshot = reconnectSessions.get(playerId);
+        if (snapshot == null) return false;
+        if (snapshot.expiresAt() <= System.currentTimeMillis()) {
+            expireReconnect(playerId);
+            return false;
+        }
+        teams.put(playerId, snapshot.team());
+        if (snapshot.team() == Team.SPEEDRUNNER) livingRunners.add(playerId);
+        else if (snapshot.team() == Team.HUNTER) livingHunters.add(playerId);
+        if (!player.teleport(snapshot.location())) {
+            plugin.getLogger().warning("Could not restore " + player.getName() + " to their Manhunt position.");
+            return false;
+        }
+        restoreSnapshot(player, snapshot);
+        reconnectSessions.remove(playerId);
+        BukkitTask expiry = reconnectExpiryTasks.remove(playerId);
+        if (expiry != null) expiry.cancel();
+        playerNames.put(playerId, player.getName());
+        if (gameState == GameState.PAUSED) frozenLocations.put(playerId, player.getLocation().clone());
+        if (notify) player.sendMessage(MINI_MESSAGE.deserialize(PREFIX + "<green>You rejoined the active Manhunt match.</green>"));
+        if (gameState == GameState.PAUSED
+                && onlinePlayers(livingRunners).size() > 0 && onlinePlayers(livingHunters).size() > 0) {
+            resumeMatch();
+        }
+        return true;
+    }
+
+    public void preparePodiumViewer(Player player) {
+        if (gameState != GameState.ENDING || !player.isOnline()) return;
+        Location viewerSpawn = worldManager.getPodiumViewerSpawn();
+        Location current = player.getLocation();
+        if ((!current.getWorld().equals(viewerSpawn.getWorld())
+                || current.distanceSquared(viewerSpawn) > 0.0001) && !player.teleport(viewerSpawn)) {
+            plugin.getLogger().warning("Could not move " + player.getName() + " to the Manhunt podium.");
+            return;
+        }
+        podiumFrozenLocations.put(player.getUniqueId(), player.getLocation().clone());
+        player.getInventory().setArmorContents(null);
+        player.getInventory().setItemInMainHand(null);
+        player.getInventory().setItemInOffHand(null);
+        player.addPotionEffect(new PotionEffect(PotionEffectType.INVISIBILITY, 20 * 12,
+                0, true, false, false));
+        for (Player other : Bukkit.getOnlinePlayers()) {
+            if (!player.equals(other)) player.hidePlayer(plugin, other);
+        }
     }
 
     public boolean isFrozenHunter(UUID playerId) {
@@ -209,6 +287,7 @@ public final class MatchManager {
 
     public String rolePlaceholder(UUID playerId) {
         Team team = teams.get(playerId);
+        frozenLocations.remove(playerId);
         if (team == Team.SPEEDRUNNER) return "Speedrunner";
         if (team == Team.HUNTER) return "Hunter";
         if (team == Team.SPECTATOR) return "Spectator";
@@ -227,7 +306,8 @@ public final class MatchManager {
 
     public String timePlaceholder() {
         if (matchStartedAt == 0) return "00:00";
-        long end = matchEndedAt == 0 ? System.currentTimeMillis() : matchEndedAt;
+        long end = matchEndedAt != 0 ? matchEndedAt
+                : gameState == GameState.PAUSED ? pausedAt : System.currentTimeMillis();
         long totalSeconds = Math.max(0, TimeUnit.MILLISECONDS.toSeconds(end - matchStartedAt));
         long hours = totalSeconds / 3600;
         long minutes = totalSeconds % 3600 / 60;
@@ -306,20 +386,28 @@ public final class MatchManager {
     }
 
     public void playerQuit(Player player) {
-        if (gameState == GameState.WAITING || gameState == GameState.STARTING || gameState == GameState.ENDING) return;
         UUID playerId = player.getUniqueId();
-        boolean runnerLeft = livingRunners.remove(playerId);
-        boolean hunterLeft = livingHunters.remove(playerId);
-        if (runnerLeft) trackerCompassManager.runnerEliminated(playerId);
-        if (runnerLeft && livingRunners.isEmpty()) endMatch(Team.HUNTER);
-        else if (hunterLeft && livingHunters.isEmpty() && !livingRunners.isEmpty()) endMatch(Team.SPEEDRUNNER);
+        if (gameState != GameState.WAITING_FOR_RUNNER && gameState != GameState.HEADSTART
+                && gameState != GameState.INGAME && gameState != GameState.PAUSED) return;
+        if (!isLivingParticipant(playerId)) return;
+        Team team = teams.get(playerId);
+        int timeoutSeconds = Math.max(1, plugin.getConfig().getInt("reconnect-timeout-seconds", 30));
+        long expiresAt = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(timeoutSeconds);
+        reconnectSessions.put(playerId, captureSnapshot(player, team, expiresAt));
+        BukkitTask previous = reconnectExpiryTasks.put(playerId, Bukkit.getScheduler().runTaskLater(plugin,
+                () -> expireReconnect(playerId), timeoutSeconds * 20L));
+        if (previous != null) previous.cancel();
+        if (team == Team.SPEEDRUNNER && onlineCount(livingRunners, playerId) == 0
+                || team == Team.HUNTER && onlineCount(livingHunters, playerId) == 0) {
+            pauseMatch(playerId);
+        }
     }
 
     public void dragonKilled(EnderDragon dragon) {
         if (dragon.getType() == EntityType.ENDER_DRAGON
                 && dragon.getWorld().equals(worldManager.getCurrentEndWorld())
                 && gameState != GameState.WAITING && gameState != GameState.STARTING
-                && gameState != GameState.ENDING) {
+                && gameState != GameState.PAUSED && gameState != GameState.ENDING) {
             endMatch(Team.SPEEDRUNNER);
         }
     }
@@ -327,6 +415,9 @@ public final class MatchManager {
     public void shutdown() {
         if (matchTask != null) matchTask.cancel();
         if (resetTask != null) resetTask.cancel();
+        if (fireworkTask != null) fireworkTask.cancel();
+        reconnectExpiryTasks.values().forEach(BukkitTask::cancel);
+        reconnectExpiryTasks.clear();
         trackerCompassManager.clearMatchData();
     }
 
@@ -376,6 +467,7 @@ public final class MatchManager {
         headstartEndsAt = matchStartedAt + TimeUnit.SECONDS.toMillis(matchSettings.headstart().seconds());
         for (Player hunter : onlinePlayers(livingHunters)) applyHeadstartBlindness(hunter);
         enforceHunterFreeze();
+        sendHeadstartCountdown(matchSettings.headstart().seconds());
         broadcast("<yellow>Speedrunner headstart: <white>" + matchSettings.headstart().seconds()
                 + " seconds</white>. Hunters are released when it ends.</yellow>");
     }
@@ -448,10 +540,19 @@ public final class MatchManager {
             hunter.removePotionEffect(PotionEffectType.SLOWNESS);
             hunter.removePotionEffect(PotionEffectType.BLINDNESS);
         }
+        for (Player player : participantsOnline()) {
+            player.playSound(player.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 0.8f, 1.0f);
+            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.0f);
+            player.sendActionBar(MINI_MESSAGE.deserialize("<green>The Hunters are released!</green>"));
+        }
         broadcast("<green>Hunters are released. The match is in progress!</green>");
     }
 
     private void tickMatch() {
+        if (gameState == GameState.PAUSED) {
+            tickPause();
+            return;
+        }
         if (gameState == GameState.WAITING_FOR_RUNNER) {
             enforceHunterFreeze();
             return;
@@ -465,12 +566,63 @@ public final class MatchManager {
             releaseIntoIngame();
             return;
         }
-        Component countdown = MINI_MESSAGE.deserialize("<yellow>Hunters released in <white>"
-                + secondsRemaining + "s</white></yellow>");
-        for (UUID hunterId : livingHunters) {
-            Player hunter = Bukkit.getPlayer(hunterId);
-            if (hunter != null) hunter.sendActionBar(countdown);
+        sendHeadstartCountdown(secondsRemaining);
+    }
+
+    private void sendHeadstartCountdown(int secondsRemaining) {
+        Component hunterMessage = MINI_MESSAGE.deserialize("<red>⏳ HEADSTART: <yellow>Released in <white>"
+                + secondsRemaining + "s</white>!</yellow></red>");
+        Component runnerMessage = MINI_MESSAGE.deserialize("<green>⚡ LEAD: <yellow>"
+                + secondsRemaining + "s until the Hunters start!</yellow></green>");
+        for (Player hunter : onlinePlayers(livingHunters)) {
+            hunter.sendActionBar(hunterMessage);
+            if (secondsRemaining <= 5) {
+                hunter.playSound(hunter.getLocation(), Sound.BLOCK_NOTE_BLOCK_HAT, 0.6f, 1.8f);
+            }
         }
+        for (Player runner : onlinePlayers(livingRunners)) runner.sendActionBar(runnerMessage);
+    }
+
+    private void tickPause() {
+        long remaining = reconnectSessions.values().stream()
+                .mapToLong(ReconnectSnapshot::expiresAt)
+                .min().orElse(System.currentTimeMillis());
+        long remainingMillis = Math.max(0, remaining - System.currentTimeMillis());
+        int secondsRemaining = (int) ((remainingMillis + 999L) / 1000L);
+        Component message = MINI_MESSAGE.deserialize("<gold>⏸ MATCH PAUSED: <yellow>Waiting for reconnect ("
+                + secondsRemaining + "s)...</yellow></gold>");
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            player.sendActionBar(message);
+        }
+    }
+
+    private void pauseMatch(UUID departingPlayer) {
+        if (gameState == GameState.PAUSED || gameState == GameState.ENDING) return;
+        pausedFromState = gameState;
+        gameState = GameState.PAUSED;
+        pausedAt = System.currentTimeMillis();
+        worldManager.setMatchDaylightCycle(false);
+        frozenLocations.clear();
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (player.getUniqueId().equals(departingPlayer)) continue;
+            frozenLocations.put(player.getUniqueId(), player.getLocation().clone());
+        }
+        tickPause();
+    }
+
+    private void resumeMatch() {
+        if (gameState != GameState.PAUSED) return;
+        long pauseDuration = System.currentTimeMillis() - pausedAt;
+        if (matchStartedAt > 0) matchStartedAt += pauseDuration;
+        if (headstartEndsAt > 0) headstartEndsAt += pauseDuration;
+        gameState = pausedFromState == null ? GameState.INGAME : pausedFromState;
+        if (gameState == GameState.HEADSTART || gameState == GameState.INGAME) {
+            worldManager.setMatchDaylightCycle(true);
+        }
+        pausedAt = 0;
+        pausedFromState = null;
+        frozenLocations.clear();
+        broadcast("<green>The match has resumed.</green>");
     }
 
     private void endMatch(Team winningTeam) {
@@ -485,6 +637,7 @@ public final class MatchManager {
             player.removePotionEffect(PotionEffectType.SLOWNESS);
             player.removePotionEffect(PotionEffectType.BLINDNESS);
         }
+        cancelReconnectSessions();
 
         List<UUID> winners = teams.entrySet().stream()
                 .filter(entry -> entry.getValue() == winningTeam)
@@ -498,7 +651,95 @@ public final class MatchManager {
                         "Could not update the Manhunt leaderboard for " + username + ".", failure);
             });
         }
+        startPodiumCeremony(winners);
         resetTask = Bukkit.getScheduler().runTaskLater(plugin, this::resetAfterMatch, ROUND_CLEANUP_TICKS);
+    }
+
+    private void startPodiumCeremony(List<UUID> winners) {
+        World podium = worldManager.getPodiumWorld();
+        removePodiumMannequins(podium);
+        Location viewerSpawn = worldManager.getPodiumViewerSpawn();
+        List<Player> onlinePlayers = List.copyOf(Bukkit.getOnlinePlayers());
+        podiumFrozenLocations.clear();
+        for (Player viewer : onlinePlayers) {
+            if (!viewer.teleport(viewerSpawn)) {
+                plugin.getLogger().warning("Could not move " + viewer.getName() + " to the Manhunt podium.");
+                continue;
+            }
+            preparePodiumViewer(viewer);
+        }
+
+        List<UUID> sortedWinners = winners.stream()
+                .sorted(java.util.Comparator.comparing(
+                        id -> playerNames.getOrDefault(id, id.toString()), String.CASE_INSENSITIVE_ORDER))
+                .toList();
+        List<Location> podiumPositions = new ArrayList<>(worldManager.getPodiumPositions());
+        while (podiumPositions.size() < sortedWinners.size()) {
+            int index = podiumPositions.size() - 7;
+            double x = index % 7 - 3 + 0.5;
+            double z = 14.5 + index / 7 * 2.0;
+            Location extra = new Location(podium, x, 64.0, z, 180f, 0f);
+            podium.getBlockAt(extra.getBlockX(), extra.getBlockY() - 1, extra.getBlockZ())
+                    .setType(org.bukkit.Material.COPPER_BLOCK, false);
+            podium.getBlockAt(extra.getBlockX(), extra.getBlockY(), extra.getBlockZ())
+                    .setType(org.bukkit.Material.AIR, false);
+            podium.getBlockAt(extra.getBlockX(), extra.getBlockY() + 1, extra.getBlockZ())
+                    .setType(org.bukkit.Material.AIR, false);
+            podiumPositions.add(extra);
+        }
+        for (int index = 0; index < sortedWinners.size(); index++) {
+            UUID winnerId = sortedWinners.get(index);
+            String name = playerNames.getOrDefault(winnerId, winnerId.toString());
+            Location position = podiumPositions.get(index).clone();
+            position.setYaw(180f);
+            Mannequin mannequin = (Mannequin) podium.spawnEntity(position, EntityType.MANNEQUIN);
+            mannequin.setImmovable(true);
+            mannequin.setInvulnerable(true);
+            mannequin.customName(Component.text(name));
+            mannequin.setCustomNameVisible(true);
+            loadWinnerProfile(mannequin, winnerId, name);
+        }
+        if (fireworkTask != null) fireworkTask.cancel();
+        fireworkTask = Bukkit.getScheduler().runTaskTimer(plugin, this::launchPodiumFirework, 0L, 15L);
+    }
+
+    private void loadWinnerProfile(Mannequin mannequin, UUID winnerId, String name) {
+        var profile = Bukkit.createProfile(winnerId, name);
+        mannequin.setProfile(ResolvableProfile.resolvableProfile(profile));
+        profile.update().whenComplete((updated, failure) -> Bukkit.getScheduler().runTask(plugin, () -> {
+            if (!plugin.isEnabled() || !mannequin.isValid()) return;
+            if (failure != null) {
+                plugin.getLogger().log(Level.WARNING, "Could not load the Manhunt winner skin for " + name + ".", failure);
+                return;
+            }
+            mannequin.setProfile(ResolvableProfile.resolvableProfile(updated));
+        }));
+    }
+
+    private void launchPodiumFirework() {
+        if (gameState != GameState.ENDING) return;
+        World podium = worldManager.getPodiumWorld();
+        int side = ThreadLocalRandom.current().nextInt(3) - 1;
+        Location launch = new Location(podium, side * 3.0 + 0.5, 65.0, 13.5);
+        Firework firework = (Firework) podium.spawnEntity(launch, EntityType.FIREWORK_ROCKET);
+        FireworkMeta meta = firework.getFireworkMeta();
+        meta.setPower(ThreadLocalRandom.current().nextInt(1, 3));
+        meta.addEffect(FireworkEffect.builder().with(FireworkEffect.Type.BALL_LARGE)
+                .withColor(Color.fromRGB(224, 60, 224), Color.fromRGB(255, 85, 255), Color.fromRGB(255, 215, 0))
+                .withFade(Color.WHITE).trail(true).build());
+        meta.addEffect(FireworkEffect.builder().with(FireworkEffect.Type.STAR)
+                .withColor(Color.fromRGB(224, 60, 224), Color.fromRGB(255, 85, 255), Color.fromRGB(255, 215, 0))
+                .flicker(true).build());
+        firework.setFireworkMeta(meta);
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            if (!viewer.getWorld().equals(podium)) continue;
+            viewer.playSound(viewer.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.8f, 1.0f);
+            viewer.playSound(viewer.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.2f);
+        }
+    }
+
+    private void removePodiumMannequins(World podium) {
+        for (Mannequin mannequin : podium.getEntitiesByClass(Mannequin.class)) mannequin.remove();
     }
 
     private void announceWinner(Team winningTeam, List<UUID> winners) {
@@ -521,6 +762,26 @@ public final class MatchManager {
 
     private void resetAfterMatch() {
         resetTask = null;
+        if (fireworkTask != null) {
+            fireworkTask.cancel();
+            fireworkTask = null;
+        }
+        removePodiumMannequins(worldManager.getPodiumWorld());
+        List<Player> onlinePlayers = List.copyOf(Bukkit.getOnlinePlayers());
+        for (Player viewer : onlinePlayers) {
+            viewer.removePotionEffect(PotionEffectType.INVISIBILITY);
+            for (Player other : onlinePlayers) {
+                if (!viewer.equals(other)) viewer.showPlayer(plugin, other);
+            }
+        }
+        podiumFrozenLocations.clear();
+        try {
+            worldManager.teleportPlayersToWaitingLobby();
+        } catch (RuntimeException failure) {
+            plugin.getLogger().log(Level.SEVERE, "Could not return players from the Manhunt podium.", failure);
+            resetTask = Bukkit.getScheduler().runTaskLater(plugin, this::resetAfterMatch, 20L);
+            return;
+        }
         worldManager.markPlayersForReset(teams.keySet());
         worldManager.resetGameWorlds().whenComplete((world, failure) -> Bukkit.getScheduler().runTask(plugin, () -> {
             if (failure != null) {
@@ -533,9 +794,101 @@ public final class MatchManager {
             matchStartedAt = 0;
             matchEndedAt = 0;
             headstartEndsAt = 0;
+            pausedAt = 0;
+            pausedFromState = null;
             gameState = GameState.WAITING;
             queueManager.matchReset();
         }));
+    }
+
+    private ReconnectSnapshot captureSnapshot(Player player, Team team, long expiresAt) {
+        PlayerInventory inventory = player.getInventory();
+        return new ReconnectSnapshot(team, player.getLocation().clone(),
+                cloneItems(inventory.getStorageContents()), cloneItems(inventory.getArmorContents()),
+                inventory.getItemInOffHand() == null ? null : inventory.getItemInOffHand().clone(),
+                inventory.getHeldItemSlot(), player.getGameMode(), player.getExp(), player.getLevel(), player.getTotalExperience(),
+                player.getHealth(), player.getFoodLevel(), player.getSaturation(), player.getExhaustion(),
+                List.copyOf(player.getActivePotionEffects()), expiresAt);
+    }
+
+    private void restoreSnapshot(Player player, ReconnectSnapshot snapshot) {
+        PlayerInventory inventory = player.getInventory();
+        inventory.setStorageContents(cloneItems(snapshot.storage()));
+        inventory.setArmorContents(cloneItems(snapshot.armor()));
+        inventory.setItemInOffHand(snapshot.offhand() == null ? null : snapshot.offhand().clone());
+        inventory.setHeldItemSlot(snapshot.heldItemSlot());
+        player.setGameMode(snapshot.gameMode());
+        player.setExp(snapshot.exp());
+        player.setLevel(snapshot.level());
+        player.setTotalExperience(snapshot.totalExperience());
+        var maxHealth = player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+        double health = maxHealth == null ? snapshot.health() : Math.min(snapshot.health(), maxHealth.getValue());
+        player.setHealth(Math.max(1.0, health));
+        player.setFoodLevel(snapshot.foodLevel());
+        player.setSaturation(snapshot.saturation());
+        player.setExhaustion(snapshot.exhaustion());
+        for (PotionEffect effect : List.copyOf(player.getActivePotionEffects())) {
+            player.removePotionEffect(effect.getType());
+        }
+        snapshot.effects().forEach(player::addPotionEffect);
+    }
+
+    private ItemStack[] cloneItems(ItemStack[] items) {
+        ItemStack[] copy = new ItemStack[items.length];
+        for (int index = 0; index < items.length; index++) {
+            copy[index] = items[index] == null ? null : items[index].clone();
+        }
+        return copy;
+    }
+
+    private void expireReconnect(UUID playerId) {
+        ReconnectSnapshot snapshot = reconnectSessions.remove(playerId);
+        BukkitTask task = reconnectExpiryTasks.remove(playerId);
+        if (task != null) task.cancel();
+        if (snapshot == null || gameState == GameState.ENDING) return;
+        if (snapshot.team() == Team.SPEEDRUNNER) {
+            livingRunners.remove(playerId);
+            trackerCompassManager.runnerEliminated(playerId);
+            if (livingRunners.isEmpty()) {
+                endMatch(Team.HUNTER);
+                return;
+            }
+        } else if (snapshot.team() == Team.HUNTER) {
+            livingHunters.remove(playerId);
+            if (livingHunters.isEmpty() && !livingRunners.isEmpty()) {
+                endMatch(Team.SPEEDRUNNER);
+                return;
+            }
+        }
+        if (gameState == GameState.PAUSED
+                && onlineCount(livingRunners, null) > 0 && onlineCount(livingHunters, null) > 0) {
+            resumeMatch();
+        }
+    }
+
+    private int onlineCount(Set<UUID> playerIds, UUID excluded) {
+        int count = 0;
+        for (UUID playerId : playerIds) {
+            if (playerId.equals(excluded)) continue;
+            Player player = Bukkit.getPlayer(playerId);
+            if (player != null && player.isOnline()) count++;
+        }
+        return count;
+    }
+
+    private List<Player> participantsOnline() {
+        List<Player> players = new ArrayList<>();
+        for (UUID playerId : teams.keySet()) {
+            Player player = Bukkit.getPlayer(playerId);
+            if (player != null && player.isOnline()) players.add(player);
+        }
+        return List.copyOf(players);
+    }
+
+    private void cancelReconnectSessions() {
+        reconnectExpiryTasks.values().forEach(BukkitTask::cancel);
+        reconnectExpiryTasks.clear();
+        reconnectSessions.clear();
     }
 
     private List<Player> onlinePlayers(Set<UUID> playerIds) {
@@ -548,12 +901,15 @@ public final class MatchManager {
     }
 
     private void clearMatchData() {
+        cancelReconnectSessions();
         teams.clear();
         playerNames.clear();
         runnerSpawns.clear();
         hunterSpawns.clear();
         livingRunners.clear();
         livingHunters.clear();
+        frozenLocations.clear();
+        podiumFrozenLocations.clear();
     }
 
     private void broadcast(String message) {
@@ -564,4 +920,9 @@ public final class MatchManager {
     private void requireMainThread() {
         if (!Bukkit.isPrimaryThread()) throw new IllegalStateException("Match state must be changed on the main thread.");
     }
+
+    private record ReconnectSnapshot(Team team, Location location, ItemStack[] storage, ItemStack[] armor,
+                                     ItemStack offhand, int heldItemSlot, GameMode gameMode, float exp, int level,
+                                     int totalExperience, double health, int foodLevel, float saturation,
+                                     float exhaustion, List<PotionEffect> effects, long expiresAt) { }
 }

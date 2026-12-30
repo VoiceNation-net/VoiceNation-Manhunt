@@ -26,3 +26,49 @@ void-worlds: []
 min-players: 2
 max-players: 16
 lobby-countdown-seconds: 60
+
+reconnect-timeout-seconds: 30
+
+podium-viewer-spawn:
+  x: 0.5
+  y: 64.0
+  z: 0.5
+  yaw: 0.0
+  pitch: 0.0
+
+podium-positions:
+  - x: 0.5
+    y: 66.0
+    z: 8.5
+    yaw: 180.0
+    pitch: 0.0
+  - x: 2.5
+    y: 65.0
+    z: 8.5
+    yaw: 180.0
+    pitch: 0.0
+  - x: -1.5
+    y: 64.0
+    z: 8.5
+    yaw: 180.0
+    pitch: 0.0
+  - x: 4.5
+    y: 65.0
+    z: 10.5
+    yaw: 180.0
+    pitch: 0.0
+  - x: -3.5
+    y: 65.0
+    z: 10.5
+    yaw: 180.0
+    pitch: 0.0
+  - x: 6.5
+    y: 64.0
+    z: 12.5
+    yaw: 180.0
+    pitch: 0.0
+  - x: -5.5
+    y: 64.0
+    z: 12.5
+    yaw: 180.0
+    pitch: 0.0

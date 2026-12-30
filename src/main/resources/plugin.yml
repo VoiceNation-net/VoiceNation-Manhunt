@@ -1,5 +1,5 @@
 name: VoiceNation-Manhunt
-version: '1.7.4'
+version: '1.8.0'
 main: com.voicenation.manhunt.VoiceNationManhunt
 api-version: '1.21'
 load: STARTUP
@@ -9,7 +9,7 @@ description: Playtime, world management, and proxy infrastructure for VoiceNatio
 commands:
   world:
     description: Manage temporary and match worlds
-    usage: /world <create|tp|list|setspawn|resetgame|delete>
+    usage: /world <create|tp|list|setspawn|setpodium|resetgame|delete>
     permission: voicenation.manhunt.admin
   interactable:
     description: Mark a waiting-lobby block as interactable
@@ -23,6 +23,9 @@ commands:
     description: Control waiting-lobby roles, match settings, and party countdown
     usage: /manhunt <role|vote|ratio|headstart|deathmode|portals|start|extend|autostart>
     aliases: [mh]
+  rejoin:
+    description: Rejoin your active Manhunt match
+    usage: /rejoin
 permissions:
   voicenation.manhunt.admin:
     description: Allows managing temporary and match worlds

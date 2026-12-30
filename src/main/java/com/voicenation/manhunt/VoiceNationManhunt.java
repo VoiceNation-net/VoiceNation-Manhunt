@@ -3,6 +3,7 @@ package com.voicenation.manhunt;
 import com.voicenation.manhunt.commands.InteractableCommand;
 import com.voicenation.manhunt.commands.ManhuntCommand;
 import com.voicenation.manhunt.commands.ForceStartCommand;
+import com.voicenation.manhunt.commands.RejoinCommand;
 import com.voicenation.manhunt.commands.WorldCommand;
 import com.voicenation.manhunt.database.DatabaseManager;
 import com.voicenation.manhunt.expansions.ManhuntExpansion;
@@ -66,6 +67,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     @Override
     public ChunkGenerator getDefaultWorldGenerator(String worldName, String id) {
         if ("waiting_lobby".equalsIgnoreCase(worldName)
+                || "podium_world".equalsIgnoreCase(worldName)
                 || "void".equalsIgnoreCase(id)
                 || getConfig().getStringList("void-worlds").stream()
                 .anyMatch(name -> name != null && name.equalsIgnoreCase(worldName))) {
@@ -131,6 +133,8 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         ManhuntCommand manhuntExecutor = new ManhuntCommand(lobbyQueueManager);
         manhuntCommand.setExecutor(manhuntExecutor);
         manhuntCommand.setTabCompleter(manhuntExecutor);
+        PluginCommand rejoinCommand = Objects.requireNonNull(getCommand("rejoin"), "Missing /rejoin in plugin.yml.");
+        rejoinCommand.setExecutor(new RejoinCommand(matchManager));
         getServer().getMessenger().registerOutgoingPluginChannel(this, BUNGEE_CHANNEL);
         getServer().getMessenger().registerOutgoingPluginChannel(this, CORE_CHANNEL);
         getServer().getMessenger().registerIncomingPluginChannel(this, CORE_CHANNEL, this);
@@ -219,7 +223,9 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         worldInitialization.whenComplete((world, failure) -> {
             if (failure != null || !isEnabled()) return;
             Bukkit.getScheduler().runTask(this, () -> {
-                if (player.isOnline() && !player.teleport(worldManager.getWaitingLobbySpawn())) {
+                if (!player.isOnline()) return;
+                if (matchManager.tryRejoin(player, false)) return;
+                if (!player.teleport(worldManager.getWaitingLobbySpawn())) {
                     getLogger().warning("Could not teleport " + player.getName() + " to the waiting lobby on join.");
                 }
             });
