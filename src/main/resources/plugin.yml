@@ -1,5 +1,5 @@
 name: VoiceNation-Manhunt
-version: '1.5.13'
+version: '1.6.0'
 main: com.voicenation.manhunt.VoiceNationManhunt
 api-version: '1.21'
 load: STARTUP
@@ -20,8 +20,8 @@ commands:
     usage: /forcestart
     permission: voicenation.manhunt.admin
   manhunt:
-    description: Control your waiting-lobby role, vote, and party countdown
-    usage: /manhunt <role|vote|start|extend|autostart>
+    description: Control waiting-lobby roles, match settings, and party countdown
+    usage: /manhunt <role|vote|ratio|headstart|deathmode|portals|start|extend|autostart>
     aliases: [mh]
 permissions:
   voicenation.manhunt.admin:
@@ -31,5 +31,5 @@ permissions:
     description: Allows building in the waiting lobby while in creative mode
     default: false
   voicenation.manhunt.vote:
-    description: Allows voting on the team ratio in private Manhunt rounds
+    description: Retained for compatibility; does not restrict match-setting votes
     default: false

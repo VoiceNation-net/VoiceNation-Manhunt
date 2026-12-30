@@ -2,8 +2,8 @@ package com.voicenation.manhunt.listeners;
 
 import com.voicenation.manhunt.VoiceNationManhunt;
 import com.voicenation.manhunt.managers.LobbyQueueManager;
-import com.voicenation.manhunt.managers.LobbyQueueManager.RatioOption;
 import com.voicenation.manhunt.managers.LobbyQueueManager.RoleChoice;
+import com.voicenation.manhunt.managers.MatchSettings;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
@@ -92,8 +92,7 @@ public final class LobbyGuiListener implements Listener {
         if (event.getHand() != org.bukkit.inventory.EquipmentSlot.HAND) return;
         switch (itemAction) {
             case "roles" -> openRoleSelection(player);
-            case "settings" -> openSettings(player);
-            case "ratios" -> openRatioVoting(player);
+            case "settings" -> openSettingsOverview(player);
             case "hub" -> plugin.connectToHub(player);
             default -> { }
         }
@@ -106,11 +105,16 @@ public final class LobbyGuiListener implements Listener {
         event.setCancelled(true);
         if (event.getClickedInventory() != event.getView().getTopInventory()
                 || !isWaitingLobby(player)) return;
-        if (holder.menuType == MenuType.SETTINGS && !queueManager.canOpenSettings(player)) return;
+        if ((holder.menuType == MenuType.PARTY_SETTINGS
+                || holder.menuType == MenuType.CATEGORY_OPTIONS && queueManager.isPartyRound())
+                && !queueManager.canOpenSettings(player)) return;
+        if ((holder.menuType == MenuType.PUBLIC_SETTINGS
+                || holder.menuType == MenuType.CATEGORY_OPTIONS && !queueManager.isPartyRound())
+                && !queueManager.canVoteSettings(player)) return;
         switch (holder.menuType) {
             case ROLES -> handleRoleClick(player, event.getSlot());
-            case SETTINGS -> handleSettingsClick(player, event.getSlot());
-            case RATIOS -> handleRatioClick(player, event.getSlot());
+            case PARTY_SETTINGS, PUBLIC_SETTINGS -> handleCategoryClick(player, event.getSlot());
+            case CATEGORY_OPTIONS -> handleOptionClick(player, holder.category, event.getSlot());
         }
     }
 
@@ -141,14 +145,16 @@ public final class LobbyGuiListener implements Listener {
         player.getInventory().setItem(8, hotbarItem(Material.RED_BED,
                 "<red>Back to Lobby</red>",
                 List.of("<gray>Connect to the network lobby."), "hub"));
-        if (queueManager.canOpenSettings(player)) {
+        if (queueManager.isPartyRound() && queueManager.canOpenSettings(player)) {
             player.getInventory().setItem(4, hotbarItem(Material.EMERALD,
-                    "<green>Party settings & start</green>",
-                    List.of("<gray>Control the queue and team ratio."), "settings"));
-        } else {
-            player.getInventory().setItem(4, hotbarItem(Material.PAPER,
-                    "<aqua>Vote team ratio</aqua>",
-                    List.of("<gray>Choose the speedrunner-to-hunter ratio."), "ratios"));
+                    "<green>Party controls</green>",
+                    List.of("<gray>Set all four match rules."), "settings"));
+        } else if (!queueManager.isPartyRound()) {
+            player.getInventory().setItem(4, hotbarItem(Material.COMPARATOR,
+                    "<aqua>Vote on match settings</aqua>",
+                    List.of("<gray>Vote on all four match rules."), "settings"));
+        } else if (isHotbarItem(player.getInventory().getItem(4))) {
+            player.getInventory().setItem(4, null);
         }
     }
 
@@ -180,7 +186,7 @@ public final class LobbyGuiListener implements Listener {
 
     private void openRoleSelection(Player player) {
         queueManager.requestPartyData(player);
-        LobbyMenuHolder holder = new LobbyMenuHolder(MenuType.ROLES);
+        LobbyMenuHolder holder = new LobbyMenuHolder(MenuType.ROLES, null);
         Inventory inventory = Bukkit.createInventory(holder, 27,
                 MINI_MESSAGE.deserialize("<light_purple>Role selection"));
         holder.inventory = inventory;
@@ -188,56 +194,65 @@ public final class LobbyGuiListener implements Listener {
         setMenuItem(inventory, 11, Material.DIAMOND_BOOTS, "<green>Speedrunner</green>",
                 List.of("<gray>Currently chosen: <white>" + queueManager.roleCount(RoleChoice.SPEEDRUNNER),
                         "<gray>Click to select this role."));
-        setMenuItem(inventory, 13, Material.IRON_SWORD, "<red>Hunter</red>",
-                List.of("<gray>Currently chosen: <white>" + queueManager.roleCount(RoleChoice.HUNTER),
-                        "<gray>Click to select this role."));
-        setMenuItem(inventory, 15, Material.AMETHYST_SHARD, "<yellow>Random</yellow>",
+        setMenuItem(inventory, 13, Material.AMETHYST_SHARD, "<yellow>Random</yellow>",
                 List.of("<gray>Currently chosen: <white>" + queueManager.roleCount(RoleChoice.RANDOM),
                         "<gray>Click to leave your role to chance."));
+        setMenuItem(inventory, 15, Material.IRON_SWORD, "<red>Hunter</red>",
+                List.of("<gray>Currently chosen: <white>" + queueManager.roleCount(RoleChoice.HUNTER),
+                        "<gray>Click to select this role."));
         player.openInventory(inventory);
     }
 
-    private void openSettings(Player player) {
-        if (!queueManager.canOpenSettings(player)) return;
-        queueManager.requestPartyData(player);
-        LobbyMenuHolder holder = new LobbyMenuHolder(MenuType.SETTINGS);
-        Inventory inventory = Bukkit.createInventory(holder, 27, MINI_MESSAGE.deserialize("<green>Party controls"));
+    private void openSettingsOverview(Player player) {
+        boolean partyRound = queueManager.isPartyRound();
+        if (partyRound ? !queueManager.canOpenSettings(player) : !queueManager.canVoteSettings(player)) return;
+        MenuType menuType = partyRound ? MenuType.PARTY_SETTINGS : MenuType.PUBLIC_SETTINGS;
+        LobbyMenuHolder holder = new LobbyMenuHolder(menuType, null);
+        Inventory inventory = Bukkit.createInventory(holder, 27,
+                MINI_MESSAGE.deserialize(partyRound ? "<green>Party controls" : "<aqua>Match settings voting"));
         holder.inventory = inventory;
         fillMenu(inventory);
-        setMenuItem(inventory, 11, Material.EMERALD, "<green>Start in 5 seconds</green>",
-                List.of("<gray>Shorten or start the countdown.",
-                        "<gray>Requires at least " + queueManager.minPlayers() + " players."));
-        setMenuItem(inventory, 13, Material.CLOCK, "<yellow>Extend by 15 seconds</yellow>",
-                List.of("<gray>Current countdown: <white>" + queueManager.secondsRemaining() + "s",
-                        "<gray>Maximum countdown: <white>180s"));
-        setMenuItem(inventory, 15, Material.PAPER, "<aqua>Team ratio voting</aqua>",
-                List.of("<gray>Current result: <white>" + queueManager.currentRatioLabel(),
-                        "<gray>Open all seven ratio options."));
-        boolean autoStart = queueManager.autoStartEnabled();
-        setMenuItem(inventory, 17, autoStart ? Material.LIME_DYE : Material.GRAY_DYE,
-                autoStart ? "<green>Auto-Start: ON</green>" : "<gray>Auto-Start: OFF</gray>",
-                List.of("<gray>Automatically start when enough players join.",
-                        "<yellow>Click to turn it " + (autoStart ? "off." : "on.")));
+        setMenuItem(inventory, 10, Material.COMPASS, "<aqua>Team ratio</aqua>",
+                List.of("<gray>Current: <white>" + queueManager.ratioVoteSummary().option().label(),
+                        "<gray>Set the runner-to-hunter ratio."));
+        setMenuItem(inventory, 12, Material.CLOCK, "<yellow>Headstart duration</yellow>",
+                List.of("<gray>Current: <white>" + queueManager.headstartVoteSummary().option().label(),
+                        "<gray>Set the speedrunner headstart."));
+        setMenuItem(inventory, 14, Material.TOTEM_OF_UNDYING, "<red>On runner death</red>",
+                List.of("<gray>Current: <white>" + queueManager.runnerDeathVoteSummary().option().label(),
+                        "<gray>Choose what happens when a runner dies."));
+        setMenuItem(inventory, 16, Material.ENDER_EYE, "<light_purple>Portal tracking</light_purple>",
+                List.of("<gray>Current: <white>" + queueManager.portalTrackingVoteSummary().option().label(),
+                        "<gray>Choose whether portals are tracked."));
         player.openInventory(inventory);
     }
 
-    private void openRatioVoting(Player player) {
-        LobbyMenuHolder holder = new LobbyMenuHolder(MenuType.RATIOS);
-        Inventory inventory = Bukkit.createInventory(holder, 27, MINI_MESSAGE.deserialize("<aqua>Team ratio voting"));
+    private void openCategoryOptions(Player player, SettingCategory category) {
+        boolean partyRound = queueManager.isPartyRound();
+        if (partyRound ? !queueManager.canOpenSettings(player) : !queueManager.canVoteSettings(player)) return;
+        LobbyMenuHolder holder = new LobbyMenuHolder(MenuType.CATEGORY_OPTIONS, category);
+        Inventory inventory = Bukkit.createInventory(holder, 27,
+                MINI_MESSAGE.deserialize(category.title + (partyRound ? " settings" : " voting")));
         holder.inventory = inventory;
         fillMenu(inventory);
-        LobbyQueueManager.RatioVoteSummary summary = queueManager.ratioVoteSummary();
-        List<RatioOption> options = queueManager.ratioOptions();
+        List<?> options = category.options(queueManager);
+        int[] optionSlots = centeredOptionSlots(options.size());
+        LobbyQueueManager.VoteSummary<?> summary = category.summary(queueManager);
+        Object ownVote = category.ownVote(queueManager, player.getUniqueId());
         for (int index = 0; index < options.size(); index++) {
-            RatioOption option = options.get(index);
+            Object option = options.get(index);
             List<String> lore = new ArrayList<>();
-            lore.add("<gray>Current result: <white>" + summary.option().label());
-            lore.add("<gray>Votes: <white>" + summary.counts().getOrDefault(option, 0));
-            RatioOption ownVote = queueManager.ratioVoteFor(player.getUniqueId());
-            if (option == ownVote) lore.add("<green>Your current vote.");
-            else if (queueManager.canVoteRatio(player)) lore.add("<yellow>Click to vote.");
-            else lore.add("<dark_gray>You cannot vote in this round.");
-            setMenuItem(inventory, 10 + index, Material.PAPER, "<aqua>" + option.label() + "</aqua>", lore);
+            lore.add("<gray>Current selection: <white>" + category.label(summary.option()));
+            if (partyRound) {
+                lore.add(option.equals(summary.option()) ? "<green>Currently selected." : "<yellow>Click to set.");
+            } else {
+                Integer votes = summary.counts().get(option);
+                lore.add("<gray>Votes: <white>" + (votes == null ? 0 : votes));
+                if (option.equals(ownVote)) lore.add("<green>Your current vote.");
+                else lore.add("<yellow>Click to vote.");
+            }
+            setMenuItem(inventory, optionSlots[index], category.icon, "<aqua>"
+                    + category.label(option) + "</aqua>", lore);
         }
         player.openInventory(inventory);
     }
@@ -245,8 +260,8 @@ public final class LobbyGuiListener implements Listener {
     private void handleRoleClick(Player player, int slot) {
         RoleChoice choice = switch (slot) {
             case 11 -> RoleChoice.SPEEDRUNNER;
-            case 13 -> RoleChoice.HUNTER;
-            case 15 -> RoleChoice.RANDOM;
+            case 13 -> RoleChoice.RANDOM;
+            case 15 -> RoleChoice.HUNTER;
             default -> null;
         };
         if (choice != null) {
@@ -257,51 +272,46 @@ public final class LobbyGuiListener implements Listener {
         }
     }
 
-    private void handleSettingsClick(Player player, int slot) {
-        if (!queueManager.canOpenSettings(player)) return;
-        if (slot == 11) {
-            if (queueManager.startManually(player)) {
-                player.sendMessage(MINI_MESSAGE.deserialize(PREFIX
-                        + "The countdown has been started or shortened to 5 seconds."));
-                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.0f);
-                player.closeInventory();
-            }
-            return;
-        }
-        if (slot == 13) {
-            if (queueManager.extendCountdown(player)) {
-                player.sendMessage(MINI_MESSAGE.deserialize(PREFIX + "The countdown was extended by 15 seconds."));
-                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.0f);
-                openSettings(player);
-            }
-            return;
-        }
-        if (slot == 15) {
-            openRatioVoting(player);
-            return;
-        }
-        if (slot == 17) {
-            boolean enabled = !queueManager.autoStartEnabled();
-            if (queueManager.setAutoStart(player, enabled)) {
-                player.sendMessage(MINI_MESSAGE.deserialize(PREFIX
-                        + "Auto-Start is now " + (enabled ? "<green>ON</green>." : "<gray>OFF</gray>.")));
-                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.0f);
-                openSettings(player);
-            }
-        }
+    private void handleCategoryClick(Player player, int slot) {
+        SettingCategory category = switch (slot) {
+            case 10 -> SettingCategory.RATIO;
+            case 12 -> SettingCategory.HEADSTART;
+            case 14 -> SettingCategory.DEATH_MODE;
+            case 16 -> SettingCategory.PORTAL_TRACKING;
+            default -> null;
+        };
+        if (category != null) openCategoryOptions(player, category);
     }
 
-    private void handleRatioClick(Player player, int slot) {
-        if (slot < 10 || slot > 16) return;
-        int index = slot - 10;
-        List<RatioOption> options = queueManager.ratioOptions();
-        if (index >= options.size() || !queueManager.castRatioVote(player, options.get(index))) return;
+    private void handleOptionClick(Player player, SettingCategory category, int slot) {
+        if (category == null) return;
+        List<?> options = category.options(queueManager);
+        int[] optionSlots = centeredOptionSlots(options.size());
+        int index = -1;
+        for (int optionIndex = 0; optionIndex < optionSlots.length; optionIndex++) {
+            if (optionSlots[optionIndex] == slot) {
+                index = optionIndex;
+                break;
+            }
+        }
+        if (index < 0 || index >= options.size() || !category.apply(queueManager, player, options.get(index))) return;
         player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.0f);
-        openRatioVoting(player);
+        openCategoryOptions(player, category);
+    }
+
+    private int[] centeredOptionSlots(int count) {
+        return switch (count) {
+            case 2 -> new int[]{12, 14};
+            case 3 -> new int[]{11, 13, 15};
+            case 4 -> new int[]{10, 12, 14, 16};
+            case 5 -> new int[]{11, 12, 13, 14, 15};
+            case 7 -> new int[]{10, 11, 12, 13, 14, 15, 16};
+            default -> throw new IllegalArgumentException("Unsupported centered GUI option count: " + count);
+        };
     }
 
     private void fillMenu(Inventory inventory) {
-        ItemStack filler = createItem(Material.GRAY_STAINED_GLASS_PANE, "<dark_gray> </dark_gray>", List.of());
+        ItemStack filler = createItem(Material.GRAY_STAINED_GLASS_PANE, "", List.of());
         for (int slot = 0; slot < inventory.getSize(); slot++) inventory.setItem(slot, filler);
     }
 
@@ -327,14 +337,77 @@ public final class LobbyGuiListener implements Listener {
         return world.getName().equalsIgnoreCase(WAITING_LOBBY);
     }
 
-    private enum MenuType { ROLES, SETTINGS, RATIOS }
+    private enum MenuType { ROLES, PARTY_SETTINGS, PUBLIC_SETTINGS, CATEGORY_OPTIONS }
+
+    private enum SettingCategory {
+        RATIO("Team ratio", Material.COMPASS),
+        HEADSTART("Headstart duration", Material.CLOCK),
+        DEATH_MODE("On runner death", Material.TOTEM_OF_UNDYING),
+        PORTAL_TRACKING("Portal tracking", Material.ENDER_EYE);
+
+        private final String title;
+        private final Material icon;
+
+        SettingCategory(String title, Material icon) {
+            this.title = title;
+            this.icon = icon;
+        }
+
+        private List<?> options(LobbyQueueManager manager) {
+            return switch (this) {
+                case RATIO -> manager.ratioOptions();
+                case HEADSTART -> List.of(MatchSettings.HeadstartOption.values());
+                case DEATH_MODE -> List.of(MatchSettings.RunnerDeathMode.values());
+                case PORTAL_TRACKING -> List.of(MatchSettings.PortalTrackingMode.values());
+            };
+        }
+
+        private LobbyQueueManager.VoteSummary<?> summary(LobbyQueueManager manager) {
+            return switch (this) {
+                case RATIO -> manager.ratioVoteSummary();
+                case HEADSTART -> manager.headstartVoteSummary();
+                case DEATH_MODE -> manager.runnerDeathVoteSummary();
+                case PORTAL_TRACKING -> manager.portalTrackingVoteSummary();
+            };
+        }
+
+        private Object ownVote(LobbyQueueManager manager, java.util.UUID playerId) {
+            return switch (this) {
+                case RATIO -> manager.ratioVoteFor(playerId);
+                case HEADSTART -> manager.headstartVoteFor(playerId);
+                case DEATH_MODE -> manager.runnerDeathVoteFor(playerId);
+                case PORTAL_TRACKING -> manager.portalTrackingVoteFor(playerId);
+            };
+        }
+
+        private String label(Object option) {
+            return switch (this) {
+                case RATIO -> ((MatchSettings.RatioOption) option).label();
+                case HEADSTART -> ((MatchSettings.HeadstartOption) option).label();
+                case DEATH_MODE -> ((MatchSettings.RunnerDeathMode) option).label();
+                case PORTAL_TRACKING -> ((MatchSettings.PortalTrackingMode) option).label();
+            };
+        }
+
+        private boolean apply(LobbyQueueManager manager, Player player, Object option) {
+            return switch (this) {
+                case RATIO -> manager.setRatio(player, (MatchSettings.RatioOption) option);
+                case HEADSTART -> manager.setHeadstart(player, (MatchSettings.HeadstartOption) option);
+                case DEATH_MODE -> manager.setRunnerDeathMode(player, (MatchSettings.RunnerDeathMode) option);
+                case PORTAL_TRACKING -> manager.setPortalTrackingMode(
+                        player, (MatchSettings.PortalTrackingMode) option);
+            };
+        }
+    }
 
     private static final class LobbyMenuHolder implements InventoryHolder {
         private final MenuType menuType;
+        private final SettingCategory category;
         private Inventory inventory;
 
-        private LobbyMenuHolder(MenuType menuType) {
+        private LobbyMenuHolder(MenuType menuType, SettingCategory category) {
             this.menuType = menuType;
+            this.category = category;
         }
 
         @Override

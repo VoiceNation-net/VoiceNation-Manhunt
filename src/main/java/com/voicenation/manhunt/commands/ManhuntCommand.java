@@ -1,8 +1,8 @@
 package com.voicenation.manhunt.commands;
 
 import com.voicenation.manhunt.managers.LobbyQueueManager;
-import com.voicenation.manhunt.managers.LobbyQueueManager.RatioOption;
 import com.voicenation.manhunt.managers.LobbyQueueManager.RoleChoice;
+import com.voicenation.manhunt.managers.MatchSettings;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Sound;
 import org.bukkit.command.Command;
@@ -18,7 +18,8 @@ public final class ManhuntCommand implements CommandExecutor, TabCompleter {
     private static final String PREFIX =
             "<gradient:#E03CE0:#FF55FF><bold>VoiceNation</bold></gradient> <dark_gray>┃ <gray>";
     private static final MiniMessage MINI_MESSAGE = MiniMessage.miniMessage();
-    private static final List<String> SUBCOMMANDS = List.of("role", "vote", "start", "extend", "autostart");
+    private static final List<String> SUBCOMMANDS = List.of(
+            "role", "vote", "ratio", "headstart", "deathmode", "portals", "start", "extend", "autostart");
 
     private final LobbyQueueManager queueManager;
 
@@ -39,7 +40,11 @@ public final class ManhuntCommand implements CommandExecutor, TabCompleter {
 
         switch (args[0].toLowerCase(Locale.ROOT)) {
             case "role" -> chooseRole(player, args);
-            case "vote" -> castVote(player, args);
+            case "vote" -> castRatio(player, args, "vote");
+            case "ratio" -> castRatio(player, args, "ratio");
+            case "headstart" -> setHeadstart(player, args);
+            case "deathmode" -> setDeathMode(player, args);
+            case "portals" -> setPortals(player, args);
             case "start" -> start(player, args);
             case "extend" -> extend(player, args);
             case "autostart" -> setAutoStart(player, args);
@@ -55,8 +60,11 @@ public final class ManhuntCommand implements CommandExecutor, TabCompleter {
 
         return switch (args[0].toLowerCase(Locale.ROOT)) {
             case "role" -> matching(List.of("speedrunner", "hunter", "random"), args[1]);
-            case "vote" -> matching(queueManager.ratioOptions().stream()
+            case "vote", "ratio" -> matching(queueManager.ratioOptions().stream()
                     .map(option -> option.label().toLowerCase(Locale.ROOT)).toList(), args[1]);
+            case "headstart" -> matching(List.of("0", "15", "30", "45", "60"), args[1]);
+            case "deathmode" -> matching(List.of("spectator", "hunter"), args[1]);
+            case "portals" -> matching(List.of("on", "off"), args[1]);
             case "autostart" -> matching(List.of("on", "off", "toggle"), args[1]);
             default -> List.of();
         };
@@ -85,24 +93,85 @@ public final class ManhuntCommand implements CommandExecutor, TabCompleter {
         playClick(player);
     }
 
-    private void castVote(Player player, String[] args) {
+    private void castRatio(Player player, String[] args, String subcommand) {
         if (args.length != 2) {
-            tell(player, "Usage: /manhunt vote <1vx|10:90|20:80|30:70|40:60|50:50|2vx>");
+            tell(player, "Usage: /mh " + subcommand + " <1vx|10:90|20:80|30:70|40:60|50:50|2vx>");
             return;
         }
         String selected = args[1].toLowerCase(Locale.ROOT);
-        RatioOption option = queueManager.ratioOptions().stream()
+        MatchSettings.RatioOption option = queueManager.ratioOptions().stream()
                 .filter(candidate -> candidate.label().equalsIgnoreCase(selected))
                 .findFirst().orElse(null);
         if (option == null) {
             tell(player, "That team ratio is not available.");
             return;
         }
-        if (!queueManager.castRatioVote(player, option)) {
-            tell(player, "You cannot vote in this round or are not in the waiting queue.");
+        updateSetting(player, "team ratio", option.label(), queueManager.setRatio(player, option));
+    }
+
+    private void setHeadstart(Player player, String[] args) {
+        if (args.length != 2) {
+            tell(player, "Usage: /mh headstart <0|15|30|45|60>");
             return;
         }
-        tell(player, "Your vote for <white>" + option.label() + "</white> was recorded.");
+        MatchSettings.HeadstartOption option;
+        try {
+            option = MatchSettings.HeadstartOption.fromSeconds(Integer.parseInt(args[1]));
+        } catch (NumberFormatException exception) {
+            option = null;
+        }
+        if (option == null) {
+            tell(player, "Choose a headstart of 0, 15, 30, 45, or 60 seconds.");
+            return;
+        }
+        updateSetting(player, "headstart", option.label(), queueManager.setHeadstart(player, option));
+    }
+
+    private void setDeathMode(Player player, String[] args) {
+        if (args.length != 2) {
+            tell(player, "Usage: /mh deathmode <spectator|hunter>");
+            return;
+        }
+        MatchSettings.RunnerDeathMode option = switch (args[1].toLowerCase(Locale.ROOT)) {
+            case "spectator" -> MatchSettings.RunnerDeathMode.SPECTATOR;
+            case "hunter" -> MatchSettings.RunnerDeathMode.BECOME_HUNTER;
+            default -> null;
+        };
+        if (option == null) {
+            tell(player, "Choose spectator or hunter for runner death.");
+            return;
+        }
+        updateSetting(player, "runner death mode", option.label(),
+                queueManager.setRunnerDeathMode(player, option));
+    }
+
+    private void setPortals(Player player, String[] args) {
+        if (args.length != 2) {
+            tell(player, "Usage: /mh portals <on|off>");
+            return;
+        }
+        MatchSettings.PortalTrackingMode option = switch (args[1].toLowerCase(Locale.ROOT)) {
+            case "on" -> MatchSettings.PortalTrackingMode.ENABLED;
+            case "off" -> MatchSettings.PortalTrackingMode.DISABLED;
+            default -> null;
+        };
+        if (option == null) {
+            tell(player, "Choose on or off for portal tracking.");
+            return;
+        }
+        updateSetting(player, "portal tracking", option.label(),
+                queueManager.setPortalTrackingMode(player, option));
+    }
+
+    private void updateSetting(Player player, String setting, String value, boolean updated) {
+        if (!updated) {
+            tell(player, "You cannot vote or change this setting in the current round.");
+            return;
+        }
+        tell(player, (queueManager.matchMode() == LobbyQueueManager.MatchMode.PUBLIC
+                ? "Your vote for " : "The ") + setting + " " + (queueManager.matchMode()
+                == LobbyQueueManager.MatchMode.PUBLIC ? "was recorded as " : "is now ")
+                + "<white>" + value + "</white>.");
         playClick(player);
     }
 
@@ -156,7 +225,7 @@ public final class ManhuntCommand implements CommandExecutor, TabCompleter {
     }
 
     private void sendUsage(Player player) {
-        tell(player, "Usage: /manhunt <role|vote|start|extend|autostart>");
+        tell(player, "Usage: /mh <role|vote|ratio|headstart|deathmode|portals|start|extend|autostart>");
     }
 
     private void tell(CommandSender sender, String message) {

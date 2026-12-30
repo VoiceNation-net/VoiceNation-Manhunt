@@ -92,6 +92,8 @@ public final class TabHook implements AutoCloseable {
                         player -> Long.toString(playtimeCache.seconds(player.getUniqueId())));
                 registration.register("%voicenation_manhunt_role%",
                         player -> roleColor(lobbyQueueManager.rolePlaceholder(player.getUniqueId())));
+                registration.register("%voicenation_manhunt_role_order%",
+                        player -> lobbyQueueManager.roleOrderPlaceholder(player.getUniqueId()));
                 registration.register("%voicenation_manhunt_time%", player -> "00:00");
                 registration.register("%voicenation_manhunt_alive%", player -> "0v0");
                 registration.register("%voicenation_manhunt_state%", player -> lobbyQueueManager.statePlaceholder());

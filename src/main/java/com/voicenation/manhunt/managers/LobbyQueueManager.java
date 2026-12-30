@@ -27,38 +27,6 @@ public final class LobbyQueueManager {
     public enum LobbyState { WAITING, STARTING }
     public enum MatchMode { PUBLIC, PRIVATE_PARTY, PARTY_BATTLE }
 
-    public enum RatioOption {
-        ONE_V_X("1vX", 1, 0),
-        TEN_NINETY("10:90", 0, 10),
-        TWENTY_EIGHTY("20:80", 0, 20),
-        THIRTY_SEVENTY("30:70", 0, 30),
-        FORTY_SIXTY("40:60", 0, 40),
-        FIFTY_FIFTY("50:50", 0, 50),
-        TWO_V_X("2vX", 2, 0);
-
-        private final String label;
-        private final int fixedSpeedrunnerCount;
-        private final int speedrunnerPercent;
-
-        RatioOption(String label, int fixedSpeedrunnerCount, int speedrunnerPercent) {
-            this.label = label;
-            this.fixedSpeedrunnerCount = fixedSpeedrunnerCount;
-            this.speedrunnerPercent = speedrunnerPercent;
-        }
-
-        public String label() {
-            return label;
-        }
-
-        private int speedrunnerCount(int playerCount) {
-            if (playerCount <= 1) return playerCount;
-            int count = fixedSpeedrunnerCount > 0
-                    ? fixedSpeedrunnerCount
-                    : (int) Math.round(playerCount * (speedrunnerPercent / 100.0));
-            return Math.max(1, Math.min(playerCount - 1, count));
-        }
-    }
-
     public enum RoleChoice {
         SPEEDRUNNER("Speedrunner"),
         HUNTER("Hunter"),
@@ -75,10 +43,11 @@ public final class LobbyQueueManager {
         }
     }
 
-    public record RatioVoteSummary(RatioOption option, Map<RatioOption, Integer> counts) {}
+    public record VoteSummary<T>(T option, Map<T, Integer> counts) {}
 
     private record PrivateParty(UUID partyId, UUID leaderId) {}
-    private record RoleAssignments(List<Player> speedrunners, List<Player> hunters, RatioOption ratio) {}
+    private record RoleAssignments(List<Player> speedrunners, List<Player> hunters,
+                                   MatchSettings.RatioOption ratio) {}
     private record ExperienceSnapshot(int level, float progress) {}
 
     private static final String CORE_CHANNEL = "voicenation:main";
@@ -89,22 +58,26 @@ public final class LobbyQueueManager {
     private static final MiniMessage MINI_MESSAGE = MiniMessage.miniMessage();
     private static final int DEFAULT_COUNTDOWN_SECONDS = 60;
     private static final int MAX_COUNTDOWN_SECONDS = 180;
-    private static final RatioOption DEFAULT_RATIO = RatioOption.THIRTY_SEVENTY;
     private static final int[] ANNOUNCEMENT_SECONDS = {30, 10, 5, 4, 3, 2, 1};
 
     private final VoiceNationManhunt plugin;
     private final Map<UUID, Long> queueOrder = new LinkedHashMap<>();
     private final Map<UUID, RoleChoice> rolePreferences = new ConcurrentHashMap<>();
-    private final Map<UUID, RatioOption> ratioVotes = new HashMap<>();
+    private final Map<UUID, MatchSettings.RatioOption> ratioVotes = new HashMap<>();
+    private final Map<UUID, MatchSettings.HeadstartOption> headstartVotes = new HashMap<>();
+    private final Map<UUID, MatchSettings.RunnerDeathMode> runnerDeathVotes = new HashMap<>();
+    private final Map<UUID, MatchSettings.PortalTrackingMode> portalTrackingVotes = new HashMap<>();
+    private final Map<UUID, String> roleOrderOverrides = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> partyLeadersByMember = new HashMap<>();
     private final Map<UUID, Long> lastPartyDataRequest = new HashMap<>();
     private final Set<UUID> partyDataKnown = ConcurrentHashMap.newKeySet();
     private final Map<UUID, ExperienceSnapshot> savedExperience = new HashMap<>();
-    private final List<RatioOption> ratioOptions = List.of(RatioOption.values());
+    private final List<MatchSettings.RatioOption> ratioOptions = List.of(MatchSettings.RatioOption.values());
     private final long countdownIntervalTicks;
     private long nextJoinOrder;
     private volatile LobbyState state = LobbyState.WAITING;
     private MatchMode matchMode = MatchMode.PUBLIC;
+    private MatchSettings matchSettings = new MatchSettings();
     private PrivateParty privateParty;
     private int secondsRemaining;
     private int maxCountdown;
@@ -136,6 +109,12 @@ public final class LobbyQueueManager {
 
     public String rolePlaceholder(UUID playerId) {
         return rolePreferences.getOrDefault(playerId, RoleChoice.RANDOM).label();
+    }
+
+    public String roleOrderPlaceholder(UUID playerId) {
+        Player player = Bukkit.getPlayer(playerId);
+        if (player != null && player.getGameMode() == GameMode.SPECTATOR) return "3";
+        return roleOrderOverrides.getOrDefault(playerId, "4");
     }
 
     public RoleChoice roleChoice(UUID playerId) {
@@ -187,7 +166,16 @@ public final class LobbyQueueManager {
     }
 
     public boolean canOpenSettings(Player player) {
-        return matchMode != MatchMode.PUBLIC && isAuthorizedController(player);
+        return matchMode != MatchMode.PUBLIC && isPartyLeader(player);
+    }
+
+    public boolean isPartyRound() {
+        return matchMode != MatchMode.PUBLIC;
+    }
+
+    public boolean canVoteSettings(Player player) {
+        return matchMode == MatchMode.PUBLIC && isEligible(player)
+                && queueOrder.containsKey(player.getUniqueId());
     }
 
     public boolean autoStartEnabled() {
@@ -214,24 +202,53 @@ public final class LobbyQueueManager {
         return true;
     }
 
-    public boolean canVoteRatio(Player player) {
-        UUID playerId = player.getUniqueId();
-        if (!isEligible(player) || !queueOrder.containsKey(playerId)) return false;
-        if (matchMode == MatchMode.PUBLIC) return true;
-        return isMemberOfReservedParty(playerId);
-    }
-
-    public List<RatioOption> ratioOptions() {
+    public List<MatchSettings.RatioOption> ratioOptions() {
         return ratioOptions;
     }
 
-    public RatioOption ratioVoteFor(UUID playerId) {
+    public MatchSettings.RatioOption ratioVoteFor(UUID playerId) {
         return ratioVotes.get(playerId);
     }
 
-    public RatioVoteSummary ratioVoteSummary() {
-        Map<RatioOption, Integer> counts = ratioVoteCounts();
-        return new RatioVoteSummary(resolveDisplayedRatio(counts), Map.copyOf(counts));
+    public MatchSettings.HeadstartOption headstartVoteFor(UUID playerId) {
+        return headstartVotes.get(playerId);
+    }
+
+    public MatchSettings.RunnerDeathMode runnerDeathVoteFor(UUID playerId) {
+        return runnerDeathVotes.get(playerId);
+    }
+
+    public MatchSettings.PortalTrackingMode portalTrackingVoteFor(UUID playerId) {
+        return portalTrackingVotes.get(playerId);
+    }
+
+    public VoteSummary<MatchSettings.RatioOption> ratioVoteSummary() {
+        Map<MatchSettings.RatioOption, Integer> counts = ratioVoteCounts();
+        return new VoteSummary<>(matchMode == MatchMode.PUBLIC
+                ? resolveVote(counts, MatchSettings.DEFAULT_RATIO) : matchSettings.ratio(), Map.copyOf(counts));
+    }
+
+    public VoteSummary<MatchSettings.HeadstartOption> headstartVoteSummary() {
+        Map<MatchSettings.HeadstartOption, Integer> counts = voteCounts(
+                List.of(MatchSettings.HeadstartOption.values()), headstartVotes);
+        return new VoteSummary<>(matchMode == MatchMode.PUBLIC
+                ? resolveVote(counts, MatchSettings.DEFAULT_HEADSTART) : matchSettings.headstart(), Map.copyOf(counts));
+    }
+
+    public VoteSummary<MatchSettings.RunnerDeathMode> runnerDeathVoteSummary() {
+        Map<MatchSettings.RunnerDeathMode, Integer> counts = voteCounts(
+                List.of(MatchSettings.RunnerDeathMode.values()), runnerDeathVotes);
+        return new VoteSummary<>(matchMode == MatchMode.PUBLIC
+                ? resolveVote(counts, MatchSettings.DEFAULT_RUNNER_DEATH_MODE)
+                : matchSettings.runnerDeathMode(), Map.copyOf(counts));
+    }
+
+    public VoteSummary<MatchSettings.PortalTrackingMode> portalTrackingVoteSummary() {
+        Map<MatchSettings.PortalTrackingMode, Integer> counts = voteCounts(
+                List.of(MatchSettings.PortalTrackingMode.values()), portalTrackingVotes);
+        return new VoteSummary<>(matchMode == MatchMode.PUBLIC
+                ? resolveVote(counts, MatchSettings.DEFAULT_PORTAL_TRACKING_MODE)
+                : matchSettings.portalTrackingMode(), Map.copyOf(counts));
     }
 
     public boolean setRoleChoice(Player player, RoleChoice choice) {
@@ -243,10 +260,49 @@ public final class LobbyQueueManager {
         return true;
     }
 
-    public boolean castRatioVote(Player player, RatioOption option) {
-        if (!canVoteRatio(player) || option == null || !ratioOptions.contains(option)) return false;
-        ratioVotes.put(player.getUniqueId(), option);
+    public boolean setRatio(Player player, MatchSettings.RatioOption option) {
+        if (option == null || !canChangeMatchSettings(player)) return false;
+        if (matchMode == MatchMode.PUBLIC) {
+            ratioVotes.put(player.getUniqueId(), option);
+            return true;
+        }
+        matchSettings.setRatio(option);
         return true;
+    }
+
+    public boolean setHeadstart(Player player, MatchSettings.HeadstartOption option) {
+        if (option == null || !canChangeMatchSettings(player)) return false;
+        if (matchMode == MatchMode.PUBLIC) headstartVotes.put(player.getUniqueId(), option);
+        else matchSettings.setHeadstart(option);
+        return true;
+    }
+
+    public boolean setRunnerDeathMode(Player player, MatchSettings.RunnerDeathMode option) {
+        if (option == null || !canChangeMatchSettings(player)) return false;
+        if (matchMode == MatchMode.PUBLIC) runnerDeathVotes.put(player.getUniqueId(), option);
+        else matchSettings.setRunnerDeathMode(option);
+        return true;
+    }
+
+    public boolean setPortalTrackingMode(Player player, MatchSettings.PortalTrackingMode option) {
+        if (option == null || !canChangeMatchSettings(player)) return false;
+        if (matchMode == MatchMode.PUBLIC) portalTrackingVotes.put(player.getUniqueId(), option);
+        else matchSettings.setPortalTrackingMode(option);
+        return true;
+    }
+
+    private boolean canChangeMatchSettings(Player player) {
+        if (matchMode == MatchMode.PUBLIC) return canVoteSettings(player);
+        return canOpenSettings(player) && isEligible(player) && queueOrder.containsKey(player.getUniqueId());
+    }
+
+    private void resetMatchSettings() {
+        matchSettings = new MatchSettings();
+        ratioVotes.clear();
+        headstartVotes.clear();
+        runnerDeathVotes.clear();
+        portalTrackingVotes.clear();
+        roleOrderOverrides.clear();
     }
 
     public void shutdown() {
@@ -361,7 +417,7 @@ public final class LobbyQueueManager {
                 autoStart = true;
                 suppressAutomaticRestart = false;
             }
-            if (matchMode != MatchMode.PRIVATE_PARTY) ratioVotes.clear();
+            if (newPartyMatch || matchMode == MatchMode.PUBLIC) resetMatchSettings();
             privateParty = new PrivateParty(partyId, leaderId);
             matchMode = MatchMode.PRIVATE_PARTY;
             if (!autoStart && state == LobbyState.STARTING && !manualCountdown) cancelCountdown();
@@ -374,7 +430,7 @@ public final class LobbyQueueManager {
         if (privateParty != null && privateParty.partyId().equals(partyId)) {
             privateParty = null;
             matchMode = MatchMode.PUBLIC;
-            ratioVotes.clear();
+            resetMatchSettings();
             autoStart = true;
             suppressAutomaticRestart = false;
             updateQueueState();
@@ -565,20 +621,34 @@ public final class LobbyQueueManager {
     }
 
     private void completeTestCountdown() {
+        VoteSummary<MatchSettings.RatioOption> ratio = ratioVoteSummary();
+        VoteSummary<MatchSettings.HeadstartOption> headstart = headstartVoteSummary();
+        VoteSummary<MatchSettings.RunnerDeathMode> deathMode = runnerDeathVoteSummary();
+        VoteSummary<MatchSettings.PortalTrackingMode> portals = portalTrackingVoteSummary();
+        matchSettings.setRatio(ratio.option());
+        matchSettings.setHeadstart(headstart.option());
+        matchSettings.setRunnerDeathMode(deathMode.option());
+        matchSettings.setPortalTrackingMode(portals.option());
         RoleAssignments assignments = assignRoles(participants());
+        roleOrderOverrides.clear();
+        assignments.speedrunners().forEach(player -> roleOrderOverrides.put(player.getUniqueId(), "1"));
+        assignments.hunters().forEach(player -> roleOrderOverrides.put(player.getUniqueId(), "2"));
         String runners = displayNames(assignments.speedrunners());
         String hunters = displayNames(assignments.hunters());
         broadcast("<#FF55FF>[Test Mode]</#FF55FF> Match would start now: "
                 + "<green>Speedrunner:</green> <white>" + runners + "</white>; "
                 + "<red>Hunter:</red> <white>" + hunters + "</white> "
-                + "<dark_gray>(" + assignments.ratio().label() + ")");
+                + "<dark_gray>(" + assignments.ratio().label() + "). "
+                + "<aqua>Settings:</aqua> <white>Headstart " + headstart.option().label()
+                + ", runner death " + deathMode.option().label()
+                + ", portal tracking " + portals.option().label() + "</white>");
         autoStart = true;
         suppressAutomaticRestart = playerCount() >= minPlayers();
         stopCountdown();
     }
 
     private RoleAssignments assignRoles(List<Player> players) {
-        RatioOption ratio = resolveFinalRatio();
+        MatchSettings.RatioOption ratio = ratioVoteSummary().option();
         int speedrunnerCount = ratio.speedrunnerCount(players.size());
         List<Player> requestedSpeedrunners = new ArrayList<>();
         List<Player> requestedHunters = new ArrayList<>();
@@ -612,32 +682,33 @@ public final class LobbyQueueManager {
         }
     }
 
-    private RatioOption resolveFinalRatio() {
-        return resolveDisplayedRatio(ratioVoteCounts());
+    private Map<MatchSettings.RatioOption, Integer> ratioVoteCounts() {
+        return voteCounts(ratioOptions, ratioVotes);
     }
 
-    private RatioOption resolveDisplayedRatio(Map<RatioOption, Integer> counts) {
-        int highest = counts.values().stream().mapToInt(Integer::intValue).max().orElse(0);
-        if (highest == 0) return DEFAULT_RATIO;
-        List<RatioOption> tied = counts.entrySet().stream()
-                .filter(entry -> entry.getValue() == highest)
-                .map(Map.Entry::getKey)
-                .toList();
-        return tied.size() == 1 ? tied.getFirst() : DEFAULT_RATIO;
-    }
-
-    private Map<RatioOption, Integer> ratioVoteCounts() {
-        Map<RatioOption, Integer> counts = new LinkedHashMap<>();
-        for (RatioOption ratio : ratioOptions) counts.put(ratio, 0);
+    private <T> Map<T, Integer> voteCounts(List<T> options, Map<UUID, T> votes) {
+        Map<T, Integer> counts = new LinkedHashMap<>();
+        for (T option : options) counts.put(option, 0);
+        if (matchMode != MatchMode.PUBLIC) return counts;
         Map<UUID, Player> eligibleVoters = new HashMap<>();
         for (Player player : participants()) eligibleVoters.put(player.getUniqueId(), player);
-        ratioVotes.forEach((voter, ratio) -> {
+        votes.forEach((voter, option) -> {
             Player player = eligibleVoters.get(voter);
-            if (player != null && canVoteRatio(player) && counts.containsKey(ratio)) {
-                counts.computeIfPresent(ratio, (ignored, count) -> count + 1);
+            if (player != null && canVoteSettings(player) && counts.containsKey(option)) {
+                counts.computeIfPresent(option, (ignored, count) -> count + 1);
             }
         });
         return counts;
+    }
+
+    private <T> T resolveVote(Map<T, Integer> counts, T defaultOption) {
+        int highest = counts.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+        if (highest == 0) return defaultOption;
+        List<T> tied = counts.entrySet().stream()
+                .filter(entry -> entry.getValue() == highest)
+                .map(Map.Entry::getKey)
+                .toList();
+        return tied.size() == 1 ? tied.getFirst() : defaultOption;
     }
 
     private List<Player> lobbyWorldPlayers() {
@@ -712,6 +783,10 @@ public final class LobbyQueueManager {
     private void removeFromQueue(UUID playerId) {
         queueOrder.remove(playerId);
         ratioVotes.remove(playerId);
+        headstartVotes.remove(playerId);
+        runnerDeathVotes.remove(playerId);
+        portalTrackingVotes.remove(playerId);
+        roleOrderOverrides.remove(playerId);
         if (countdownTask != null && state == LobbyState.STARTING) {
             Player player = Bukkit.getPlayer(playerId);
             if (player != null) {
