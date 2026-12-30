@@ -94,11 +94,11 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         database = new DatabaseManager(this);
         matchManager = new MatchManager(this, worldManager, database, lobbyQueueManager);
         lobbyQueueManager.attachMatchManager(matchManager);
-        protectionListener = new WaitingLobbyProtectionListener(this, worldManager);
+        lobbyGuiListener = new LobbyGuiListener(this, lobbyQueueManager);
+        protectionListener = new WaitingLobbyProtectionListener(this, worldManager, lobbyGuiListener);
         getServer().getPluginManager().registerEvents(protectionListener, this);
         getServer().getPluginManager().registerEvents(
                 new MatchListener(this, matchManager, worldManager), this);
-        lobbyGuiListener = new LobbyGuiListener(this, lobbyQueueManager);
         getServer().getPluginManager().registerEvents(lobbyGuiListener, this);
         worldInitialization = new CompletableFuture<>();
         Bukkit.getScheduler().runTask(this, () -> worldManager.initialize().whenComplete((world, failure) -> {

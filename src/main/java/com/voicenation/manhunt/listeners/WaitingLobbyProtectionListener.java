@@ -41,6 +41,7 @@ import org.bukkit.event.player.PlayerAnimationEvent;
 import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.bukkit.event.player.PlayerInteractAtEntityEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
@@ -68,12 +69,15 @@ public final class WaitingLobbyProtectionListener implements Listener {
 
     private final JavaPlugin plugin;
     private final WorldManager worldManager;
+    private final LobbyGuiListener lobbyGuiListener;
     private final NamespacedKey lobbyHotbarKey;
     private final Set<UUID> joiningPlayers = new HashSet<>();
 
-    public WaitingLobbyProtectionListener(JavaPlugin plugin, WorldManager worldManager) {
+    public WaitingLobbyProtectionListener(JavaPlugin plugin, WorldManager worldManager,
+                                          LobbyGuiListener lobbyGuiListener) {
         this.plugin = plugin;
         this.worldManager = worldManager;
+        this.lobbyGuiListener = lobbyGuiListener;
         this.lobbyHotbarKey = new NamespacedKey(plugin, "lobby_hotbar_item");
     }
 
@@ -437,6 +441,23 @@ public final class WaitingLobbyProtectionListener implements Listener {
     @EventHandler
     public void onPlayerQuit(org.bukkit.event.player.PlayerQuitEvent event) {
         joiningPlayers.remove(event.getPlayer().getUniqueId());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlayerGameModeChange(PlayerGameModeChangeEvent event) {
+        Player player = event.getPlayer();
+        if (event.getNewGameMode() != GameMode.SURVIVAL || !isWaitingLobby(player.getWorld())) return;
+
+        player.getInventory().clear();
+        player.getInventory().setArmorContents(new ItemStack[4]);
+        player.getInventory().setItemInOffHand(null);
+        player.setItemOnCursor(null);
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if (player.isOnline() && isWaitingLobby(player.getWorld())
+                    && player.getGameMode() == GameMode.SURVIVAL) {
+                lobbyGuiListener.refreshHotbar(player);
+            }
+        });
     }
 
     @EventHandler
