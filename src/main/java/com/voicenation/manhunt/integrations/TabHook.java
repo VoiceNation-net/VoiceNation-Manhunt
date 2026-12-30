@@ -94,8 +94,8 @@ public final class TabHook implements AutoCloseable {
                         player -> roleColor(lobbyQueueManager.rolePlaceholder(player.getUniqueId())));
                 registration.register("%voicenation_manhunt_role_order%",
                         player -> lobbyQueueManager.roleOrderPlaceholder(player.getUniqueId()));
-                registration.register("%voicenation_manhunt_time%", player -> "00:00");
-                registration.register("%voicenation_manhunt_alive%", player -> "0v0");
+                registration.register("%voicenation_manhunt_time%", player -> lobbyQueueManager.timePlaceholder());
+                registration.register("%voicenation_manhunt_alive%", player -> lobbyQueueManager.alivePlaceholder());
                 registration.register("%voicenation_manhunt_state%", player -> lobbyQueueManager.statePlaceholder());
                 return registration;
             } catch (Throwable failure) {
@@ -113,6 +113,7 @@ public final class TabHook implements AutoCloseable {
             return switch (role) {
                 case "Speedrunner" -> "&aSpeedrunner";
                 case "Hunter" -> "&cHunter";
+                case "Spectator" -> "&7Spectator";
                 default -> "&eRandom";
             };
         }

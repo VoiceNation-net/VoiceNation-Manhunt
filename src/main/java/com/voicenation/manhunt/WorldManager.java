@@ -447,6 +447,7 @@ public final class WorldManager implements Listener {
         world.setGameRule(GameRule.DO_MOB_SPAWNING, false);
         world.setGameRule(GameRule.DO_FIRE_TICK, false);
         world.setGameRule(GameRule.ANNOUNCE_ADVANCEMENTS, false);
+        world.setGameRule(GameRule.LOCATOR_BAR, false);
         world.setTime(6000);
     }
 
@@ -523,6 +524,7 @@ public final class WorldManager implements Listener {
     private World createMatchWorld(String name, World.Environment environment, WorldType type, long seed) {
         World world = new WorldCreator(name).environment(environment).type(type).seed(seed).createWorld();
         if (world == null) throw new IllegalStateException("Could not create match world '" + name + "'.");
+        world.setGameRule(GameRule.LOCATOR_BAR, false);
         return world;
     }
 

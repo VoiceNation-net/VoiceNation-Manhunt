@@ -13,7 +13,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -46,8 +45,6 @@ public final class LobbyQueueManager {
     public record VoteSummary<T>(T option, Map<T, Integer> counts) {}
 
     private record PrivateParty(UUID partyId, UUID leaderId) {}
-    private record RoleAssignments(List<Player> speedrunners, List<Player> hunters,
-                                   MatchSettings.RatioOption ratio) {}
     private record ExperienceSnapshot(int level, float progress) {}
 
     private static final String CORE_CHANNEL = "voicenation:main";
@@ -67,7 +64,6 @@ public final class LobbyQueueManager {
     private final Map<UUID, MatchSettings.HeadstartOption> headstartVotes = new HashMap<>();
     private final Map<UUID, MatchSettings.RunnerDeathMode> runnerDeathVotes = new HashMap<>();
     private final Map<UUID, MatchSettings.PortalTrackingMode> portalTrackingVotes = new HashMap<>();
-    private final Map<UUID, String> roleOrderOverrides = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> partyLeadersByMember = new HashMap<>();
     private final Map<UUID, Long> lastPartyDataRequest = new HashMap<>();
     private final Set<UUID> partyDataKnown = ConcurrentHashMap.newKeySet();
@@ -78,6 +74,7 @@ public final class LobbyQueueManager {
     private volatile LobbyState state = LobbyState.WAITING;
     private MatchMode matchMode = MatchMode.PUBLIC;
     private MatchSettings matchSettings = new MatchSettings();
+    private MatchManager matchManager;
     private PrivateParty privateParty;
     private int secondsRemaining;
     private int maxCountdown;
@@ -96,7 +93,9 @@ public final class LobbyQueueManager {
     }
 
     public String statePlaceholder() {
-        return state == LobbyState.STARTING ? "Starting" : "Waiting";
+        return matchManager == null
+                ? (state == LobbyState.STARTING ? "STARTING" : "WAITING")
+                : matchManager.statePlaceholder();
     }
 
     public MatchMode matchMode() {
@@ -108,13 +107,34 @@ public final class LobbyQueueManager {
     }
 
     public String rolePlaceholder(UUID playerId) {
+        if (matchManager != null && matchManager.hasPlayer(playerId)) {
+            return matchManager.rolePlaceholder(playerId);
+        }
         return rolePreferences.getOrDefault(playerId, RoleChoice.RANDOM).label();
     }
 
     public String roleOrderPlaceholder(UUID playerId) {
-        Player player = Bukkit.getPlayer(playerId);
-        if (player != null && player.getGameMode() == GameMode.SPECTATOR) return "3";
-        return roleOrderOverrides.getOrDefault(playerId, "4");
+        return matchManager == null ? "4" : matchManager.roleOrderPlaceholder(playerId);
+    }
+
+    public String timePlaceholder() {
+        return matchManager == null ? "00:00" : matchManager.timePlaceholder();
+    }
+
+    public String alivePlaceholder() {
+        return matchManager == null ? "0v0" : matchManager.alivePlaceholder();
+    }
+
+    public void attachMatchManager(MatchManager manager) {
+        if (matchManager != null) throw new IllegalStateException("A Manhunt match manager is already attached.");
+        matchManager = java.util.Objects.requireNonNull(manager, "manager");
+    }
+
+    public void matchReset() {
+        resetMatchSettings();
+        suppressAutomaticRestart = false;
+        updateQueueState();
+        publishServerStatus();
     }
 
     public RoleChoice roleChoice(UUID playerId) {
@@ -302,7 +322,6 @@ public final class LobbyQueueManager {
         headstartVotes.clear();
         runnerDeathVotes.clear();
         portalTrackingVotes.clear();
-        roleOrderOverrides.clear();
     }
 
     public void shutdown() {
@@ -572,6 +591,8 @@ public final class LobbyQueueManager {
     }
 
     private void updateQueueState() {
+        if (matchManager != null && matchManager.gameState() != MatchManager.GameState.WAITING
+                && matchManager.gameState() != MatchManager.GameState.STARTING) return;
         int count = playerCount();
         if (count < minPlayers()) {
             if (state == LobbyState.STARTING) cancelCountdown();
@@ -586,6 +607,7 @@ public final class LobbyQueueManager {
     private void beginCountdown(int seconds, boolean manual) {
         if (playerCount() < minPlayers()) return;
         state = LobbyState.STARTING;
+        if (matchManager != null) matchManager.countdownStarted();
         manualCountdown = manual;
         secondsRemaining = Math.max(1, seconds);
         maxCountdown = secondsRemaining;
@@ -606,7 +628,7 @@ public final class LobbyQueueManager {
         secondsRemaining--;
         announceIfMilestone(secondsRemaining);
         updateCountdownHud();
-        if (secondsRemaining <= 0) completeTestCountdown();
+        if (secondsRemaining <= 0) completeCountdown();
     }
 
     private boolean isAnnouncementSecond(int seconds) {
@@ -620,7 +642,7 @@ public final class LobbyQueueManager {
         if (isAnnouncementSecond(seconds)) announceCountdown(seconds);
     }
 
-    private void completeTestCountdown() {
+    private void completeCountdown() {
         VoteSummary<MatchSettings.RatioOption> ratio = ratioVoteSummary();
         VoteSummary<MatchSettings.HeadstartOption> headstart = headstartVoteSummary();
         VoteSummary<MatchSettings.RunnerDeathMode> deathMode = runnerDeathVoteSummary();
@@ -629,57 +651,18 @@ public final class LobbyQueueManager {
         matchSettings.setHeadstart(headstart.option());
         matchSettings.setRunnerDeathMode(deathMode.option());
         matchSettings.setPortalTrackingMode(portals.option());
-        RoleAssignments assignments = assignRoles(participants());
-        roleOrderOverrides.clear();
-        assignments.speedrunners().forEach(player -> roleOrderOverrides.put(player.getUniqueId(), "1"));
-        assignments.hunters().forEach(player -> roleOrderOverrides.put(player.getUniqueId(), "2"));
-        String runners = displayNames(assignments.speedrunners());
-        String hunters = displayNames(assignments.hunters());
-        broadcast("<#FF55FF>[Test Mode]</#FF55FF> Match would start now: "
-                + "<green>Speedrunner:</green> <white>" + runners + "</white>; "
-                + "<red>Hunter:</red> <white>" + hunters + "</white> "
-                + "<dark_gray>(" + assignments.ratio().label() + "). "
-                + "<aqua>Settings:</aqua> <white>Headstart " + headstart.option().label()
-                + ", runner death " + deathMode.option().label()
-                + ", portal tracking " + portals.option().label() + "</white>");
+        if (matchManager == null) {
+            throw new IllegalStateException("The Manhunt match manager is not attached.");
+        }
+        try {
+            matchManager.startMatch(participants(), matchSettings);
+        } catch (RuntimeException failure) {
+            plugin.getLogger().log(Level.SEVERE, "Could not start the Manhunt match after its countdown.", failure);
+            matchManager.countdownCancelled();
+        }
         autoStart = true;
         suppressAutomaticRestart = playerCount() >= minPlayers();
-        stopCountdown();
-    }
-
-    private RoleAssignments assignRoles(List<Player> players) {
-        MatchSettings.RatioOption ratio = ratioVoteSummary().option();
-        int speedrunnerCount = ratio.speedrunnerCount(players.size());
-        List<Player> requestedSpeedrunners = new ArrayList<>();
-        List<Player> requestedHunters = new ArrayList<>();
-        List<Player> randomPlayers = new ArrayList<>();
-        for (Player player : players) {
-            switch (roleChoice(player.getUniqueId())) {
-                case SPEEDRUNNER -> requestedSpeedrunners.add(player);
-                case HUNTER -> requestedHunters.add(player);
-                case RANDOM -> randomPlayers.add(player);
-            }
-        }
-        Collections.shuffle(requestedSpeedrunners);
-        Collections.shuffle(randomPlayers);
-        Collections.shuffle(requestedHunters);
-        List<Player> assignedSpeedrunners = new ArrayList<>();
-        fillSlots(assignedSpeedrunners, requestedSpeedrunners, speedrunnerCount);
-        fillSlots(assignedSpeedrunners, randomPlayers, speedrunnerCount);
-        fillSlots(assignedSpeedrunners, requestedHunters, speedrunnerCount);
-        Set<UUID> runnerIds = assignedSpeedrunners.stream().map(Player::getUniqueId)
-                .collect(java.util.stream.Collectors.toSet());
-        List<Player> assignedHunters = players.stream()
-                .filter(player -> !runnerIds.contains(player.getUniqueId()))
-                .toList();
-        return new RoleAssignments(List.copyOf(assignedSpeedrunners), assignedHunters, ratio);
-    }
-
-    private void fillSlots(List<Player> target, List<Player> candidates, int targetSize) {
-        for (Player candidate : candidates) {
-            if (target.size() >= targetSize) return;
-            target.add(candidate);
-        }
+        stopCountdown(false);
     }
 
     private Map<MatchSettings.RatioOption, Integer> ratioVoteCounts() {
@@ -716,12 +699,6 @@ public final class LobbyQueueManager {
         return world == null ? List.of() : List.copyOf(world.getPlayers());
     }
 
-    private String displayNames(List<Player> players) {
-        if (players.isEmpty()) return "none";
-        return players.stream().map(player -> MINI_MESSAGE.escapeTags(player.getName()))
-                .sorted(String.CASE_INSENSITIVE_ORDER).collect(java.util.stream.Collectors.joining(", "));
-    }
-
     private void announceCountdown(int seconds) {
         String unit = seconds == 1 ? "second" : "seconds";
         broadcast("<yellow>The round starts in <white>" + seconds + " " + unit
@@ -752,19 +729,26 @@ public final class LobbyQueueManager {
     }
 
     private void stopCountdown() {
+        stopCountdown(true);
+    }
+
+    private void stopCountdown(boolean restoreExperience) {
         if (countdownTask != null) {
             countdownTask.cancel();
             countdownTask = null;
         }
+        if (matchManager != null) matchManager.countdownCancelled();
         state = LobbyState.WAITING;
         secondsRemaining = 0;
         maxCountdown = 0;
         manualCountdown = false;
-        for (Map.Entry<UUID, ExperienceSnapshot> entry : savedExperience.entrySet()) {
-            Player player = Bukkit.getPlayer(entry.getKey());
-            if (player != null && player.isOnline()) {
-                player.setLevel(entry.getValue().level());
-                player.setExp(entry.getValue().progress());
+        if (restoreExperience) {
+            for (Map.Entry<UUID, ExperienceSnapshot> entry : savedExperience.entrySet()) {
+                Player player = Bukkit.getPlayer(entry.getKey());
+                if (player != null && player.isOnline()) {
+                    player.setLevel(entry.getValue().level());
+                    player.setExp(entry.getValue().progress());
+                }
             }
         }
         savedExperience.clear();
@@ -786,7 +770,6 @@ public final class LobbyQueueManager {
         headstartVotes.remove(playerId);
         runnerDeathVotes.remove(playerId);
         portalTrackingVotes.remove(playerId);
-        roleOrderOverrides.remove(playerId);
         if (countdownTask != null && state == LobbyState.STARTING) {
             Player player = Bukkit.getPlayer(playerId);
             if (player != null) {

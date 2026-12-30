@@ -57,6 +57,10 @@ public final class DatabaseManager implements AutoCloseable {
                 statement.executeUpdate("CREATE TABLE IF NOT EXISTS vn_server_playtime ("
                         + "uuid VARCHAR(36) NOT NULL, server_name VARCHAR(32) NOT NULL, "
                         + "seconds BIGINT NOT NULL DEFAULT 0, PRIMARY KEY (uuid, server_name))");
+                statement.executeUpdate("CREATE TABLE IF NOT EXISTS vn_leaderboard_stats ("
+                        + "gamemode VARCHAR(32) NOT NULL, uuid VARCHAR(36) NOT NULL, "
+                        + "username VARCHAR(32) NOT NULL, score BIGINT NOT NULL DEFAULT 0, "
+                        + "PRIMARY KEY (gamemode, uuid))");
                 statement.executeUpdate("INSERT IGNORE INTO vn_server_playtime (uuid, server_name, seconds) "
                         + "SELECT p.uuid, 'lobby', p.total_playtime_seconds FROM vn_players p "
                         + "WHERE p.total_playtime_seconds > 0 AND NOT EXISTS "
@@ -120,6 +124,22 @@ public final class DatabaseManager implements AutoCloseable {
                     if (!result.next()) throw new SQLException("Other-server playtime query returned no result.");
                     return result.getLong(1);
                 }
+            } catch (SQLException exception) {
+                throw new CompletionException(exception);
+            }
+        }, executor);
+    }
+
+    public CompletableFuture<Void> incrementManhuntScore(UUID uuid, String username) {
+        return start().thenRunAsync(() -> {
+            try (Connection connection = dataSource.getConnection();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "INSERT INTO vn_leaderboard_stats (gamemode, uuid, username, score) "
+                                 + "VALUES ('manhunt', ?, ?, 1) ON DUPLICATE KEY UPDATE "
+                                 + "username=VALUES(username), score=score+1")) {
+                statement.setString(1, uuid.toString());
+                statement.setString(2, username);
+                statement.executeUpdate();
             } catch (SQLException exception) {
                 throw new CompletionException(exception);
             }

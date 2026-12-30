@@ -10,7 +10,9 @@ import com.voicenation.manhunt.integrations.PlaytimeCache;
 import com.voicenation.manhunt.integrations.TabHook;
 import com.voicenation.manhunt.listeners.LobbyGuiListener;
 import com.voicenation.manhunt.listeners.WaitingLobbyProtectionListener;
+import com.voicenation.manhunt.listeners.MatchListener;
 import com.voicenation.manhunt.managers.LobbyQueueManager;
+import com.voicenation.manhunt.managers.MatchManager;
 import me.clip.placeholderapi.PlaceholderAPI;
 import org.bukkit.Bukkit;
 import org.bukkit.Statistic;
@@ -53,6 +55,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     private PlaytimeCache playtimeCache;
     private WorldManager worldManager;
     private LobbyQueueManager lobbyQueueManager;
+    private MatchManager matchManager;
     private WaitingLobbyProtectionListener protectionListener;
     private LobbyGuiListener lobbyGuiListener;
     private ManhuntExpansion expansion;
@@ -88,8 +91,13 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         }
         worldManager = new WorldManager(this);
         lobbyQueueManager = new LobbyQueueManager(this);
+        database = new DatabaseManager(this);
+        matchManager = new MatchManager(this, worldManager, database, lobbyQueueManager);
+        lobbyQueueManager.attachMatchManager(matchManager);
         protectionListener = new WaitingLobbyProtectionListener(this, worldManager);
         getServer().getPluginManager().registerEvents(protectionListener, this);
+        getServer().getPluginManager().registerEvents(
+                new MatchListener(this, matchManager, worldManager), this);
         lobbyGuiListener = new LobbyGuiListener(this, lobbyQueueManager);
         getServer().getPluginManager().registerEvents(lobbyGuiListener, this);
         worldInitialization = new CompletableFuture<>();
@@ -103,7 +111,6 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
             protectionListener.protectLoadedCushions();
             worldInitialization.complete(world);
         }));
-        database = new DatabaseManager(this);
         playtimeCache = new PlaytimeCache(this, database);
 
         getServer().getPluginManager().registerEvents(this, this);
@@ -187,6 +194,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     public void onDisable() {
         if (playtimeSyncTask != null) playtimeSyncTask.cancel();
         if (tabHook != null) tabHook.close();
+        if (matchManager != null) matchManager.shutdown();
         if (lobbyQueueManager != null) lobbyQueueManager.shutdown();
         if (playtimeCache != null) playtimeCache.shutdown();
         if (expansion != null) expansion.unregister();
