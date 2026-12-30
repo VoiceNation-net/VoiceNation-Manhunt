@@ -841,6 +841,7 @@ public final class WorldManager implements Listener {
         world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, false);
         world.setGameRule(GameRule.DO_WEATHER_CYCLE, false);
         world.setGameRule(GameRule.LOCATOR_BAR, false);
+        world.setGameRule(GameRule.DO_IMMEDIATE_RESPAWN, true);
         return world;
     }
 

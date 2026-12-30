@@ -512,8 +512,8 @@ public final class MatchManager {
                 : locations.get(runners.get(0).getUniqueId()).clone();
         for (int index = 0; index < hunters.size(); index++) {
             double angle = 2.0 * Math.PI * index / hunters.size();
-            double x = runnerCenter.getX() + 4.0 * Math.cos(angle);
-            double z = runnerCenter.getZ() + 4.0 * Math.sin(angle);
+            double x = runnerCenter.getX() + 2.5 * Math.cos(angle);
+            double z = runnerCenter.getZ() + 2.5 * Math.sin(angle);
             Location spawn = worldManager.findHunterSpawnLocation(world, x, z, runnerCenter);
             Location hunterEyes = spawn.clone().add(0, 1.62, 0);
             Location runnerEyes = runnerCenter.clone().add(0, 1.62, 0);
