@@ -365,6 +365,11 @@ public final class LobbyQueueManager {
         return true;
     }
 
+    public boolean handlePlayerJoin(Player player) {
+        requestPartyData(player);
+        return playerEnteredLobby(player);
+    }
+
     public void playerLeftLobby(Player player) {
         removeFromQueue(player.getUniqueId());
         updateQueueState();

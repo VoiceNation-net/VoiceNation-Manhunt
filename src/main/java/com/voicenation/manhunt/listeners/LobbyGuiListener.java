@@ -32,9 +32,11 @@ import net.kyori.adventure.text.Component;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.bukkit.scheduler.BukkitTask;
 
@@ -50,6 +52,7 @@ public final class LobbyGuiListener implements Listener {
     private final LobbyQueueManager queueManager;
     private final NamespacedKey hotbarItemKey;
     private final Map<UUID, HubHoldProgress> hubHolds = new HashMap<>();
+    private final Set<UUID> joiningPlayers = new HashSet<>();
 
     public LobbyGuiListener(VoiceNationManhunt plugin, LobbyQueueManager queueManager) {
         this.plugin = plugin;
@@ -58,20 +61,24 @@ public final class LobbyGuiListener implements Listener {
     }
 
     public void refreshOnlineHotbars() {
-        for (Player player : Bukkit.getOnlinePlayers()) refreshHotbar(player);
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (!joiningPlayers.contains(player.getUniqueId())) refreshHotbar(player);
+        }
     }
 
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
+        joiningPlayers.add(player.getUniqueId());
         if (isWaitingLobby(player)) queueManager.refreshPartyData(player);
-        refreshHotbar(player);
     }
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
         cancelHubHold(event.getPlayer());
-        queueManager.playerQuit(event.getPlayer().getUniqueId());
+        UUID playerId = event.getPlayer().getUniqueId();
+        joiningPlayers.remove(playerId);
+        queueManager.playerQuit(playerId);
     }
 
     @EventHandler
@@ -84,13 +91,14 @@ public final class LobbyGuiListener implements Listener {
         } else if (!isWaitingLobby(event.getFrom()) && isWaitingLobby(player)) {
             queueManager.refreshPartyData(player);
         }
-        refreshHotbar(player);
+        if (!joiningPlayers.contains(player.getUniqueId())) refreshHotbar(player);
     }
 
     @EventHandler
     public void onGameModeChange(PlayerGameModeChangeEvent event) {
         Bukkit.getScheduler().runTask(plugin, () -> {
-            if (event.getPlayer().isOnline()) refreshHotbar(event.getPlayer());
+            Player player = event.getPlayer();
+            if (player.isOnline() && !joiningPlayers.contains(player.getUniqueId())) refreshHotbar(player);
         });
     }
 
@@ -226,8 +234,7 @@ public final class LobbyGuiListener implements Listener {
             removeHotbarItems(player);
             return;
         }
-        queueManager.requestPartyData(player);
-        if (!queueManager.playerEnteredLobby(player)) {
+        if (!queueManager.handlePlayerJoin(player)) {
             removeHotbarItems(player);
             return;
         }
@@ -252,6 +259,16 @@ public final class LobbyGuiListener implements Listener {
         } else if (isHotbarItem(player.getInventory().getItem(4))) {
             player.getInventory().setItem(4, null);
         }
+    }
+
+    public void giveLobbyHotbar(Player player) {
+        joiningPlayers.remove(player.getUniqueId());
+        if (isWaitingLobby(player)) queueManager.refreshPartyData(player);
+        refreshHotbar(player);
+    }
+
+    public void clearPendingJoin(Player player) {
+        joiningPlayers.remove(player.getUniqueId());
     }
 
     private void removeHotbarItems(Player player) {

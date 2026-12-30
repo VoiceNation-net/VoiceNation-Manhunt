@@ -429,18 +429,20 @@ public final class WaitingLobbyProtectionListener implements Listener {
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
+        joiningPlayers.add(player.getUniqueId());
         if (isWaitingLobby(player.getWorld())) {
             normalizePlayer(player, false);
             return;
         }
-        joiningPlayers.add(player.getUniqueId());
-        Bukkit.getScheduler().runTaskLater(plugin,
-                () -> joiningPlayers.remove(player.getUniqueId()), 100L);
     }
 
     @EventHandler
     public void onPlayerQuit(org.bukkit.event.player.PlayerQuitEvent event) {
         joiningPlayers.remove(event.getPlayer().getUniqueId());
+    }
+
+    public void finishPlayerJoin(Player player) {
+        joiningPlayers.remove(player.getUniqueId());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -453,7 +455,8 @@ public final class WaitingLobbyProtectionListener implements Listener {
         player.getInventory().setItemInOffHand(null);
         player.setItemOnCursor(null);
         Bukkit.getScheduler().runTask(plugin, () -> {
-            if (player.isOnline() && isWaitingLobby(player.getWorld())
+            if (player.isOnline() && !joiningPlayers.contains(player.getUniqueId())
+                    && isWaitingLobby(player.getWorld())
                     && player.getGameMode() == GameMode.SURVIVAL) {
                 lobbyGuiListener.refreshHotbar(player);
             }
@@ -464,7 +467,7 @@ public final class WaitingLobbyProtectionListener implements Listener {
     public void onPlayerChangedWorld(PlayerChangedWorldEvent event) {
         Player player = event.getPlayer();
         if (isWaitingLobby(player.getWorld())) {
-            boolean initialJoinTeleport = joiningPlayers.remove(player.getUniqueId());
+            boolean initialJoinTeleport = joiningPlayers.contains(player.getUniqueId());
             normalizePlayer(player, !initialJoinTeleport);
         }
     }

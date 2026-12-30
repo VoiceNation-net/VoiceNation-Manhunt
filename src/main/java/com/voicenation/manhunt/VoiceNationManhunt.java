@@ -17,6 +17,7 @@ import com.voicenation.manhunt.managers.MatchManager;
 import com.voicenation.manhunt.util.RankMessageFormatter;
 import me.clip.placeholderapi.PlaceholderAPI;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.Statistic;
 import org.bukkit.World;
 import org.bukkit.command.PluginCommand;
@@ -121,6 +122,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
             }
             protectionListener.protectLoadedCushions();
             worldInitialization.complete(world);
+            Bukkit.getScheduler().runTaskLater(this, lobbyGuiListener::refreshOnlineHotbars, 1L);
         }));
         playtimeCache = new PlaytimeCache(this, database);
 
@@ -167,7 +169,6 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         });
 
         Bukkit.getScheduler().runTask(this, this::registerAvailableIntegrations);
-        Bukkit.getScheduler().runTask(this, lobbyGuiListener::refreshOnlineHotbars);
         matchStateSyncTask = Bukkit.getScheduler().runTaskTimer(this,
                 () -> publishMatchState(matchManager.gameState()), 20L, 20L);
         getLogger().info("VoiceNation-Manhunt v" + getDescription().getVersion() + " enabled.");
@@ -237,10 +238,24 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
             if (failure != null || !isEnabled()) return;
             Bukkit.getScheduler().runTask(this, () -> {
                 if (!player.isOnline()) return;
-                if (matchManager.tryRejoin(player, false)) return;
+                worldManager.resetPendingPlayerProgress(player);
+                if (matchManager.tryRejoin(player, false)) {
+                    protectionListener.finishPlayerJoin(player);
+                    lobbyGuiListener.clearPendingJoin(player);
+                    return;
+                }
                 if (!player.teleport(worldManager.getWaitingLobbySpawn())) {
                     getLogger().warning("Could not teleport " + player.getName() + " to the waiting lobby on join.");
+                    protectionListener.finishPlayerJoin(player);
+                    lobbyGuiListener.clearPendingJoin(player);
+                    return;
                 }
+                player.setGameMode(GameMode.SURVIVAL);
+                Bukkit.getScheduler().runTaskLater(this, () -> {
+                    if (!player.isOnline()) return;
+                    protectionListener.finishPlayerJoin(player);
+                    lobbyGuiListener.giveLobbyHotbar(player);
+                }, 1L);
             });
         });
         playtimeCache.refresh(player.getUniqueId());

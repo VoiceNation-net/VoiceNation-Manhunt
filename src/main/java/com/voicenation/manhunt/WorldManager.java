@@ -215,6 +215,10 @@ public final class WorldManager implements Listener {
         }
     }
 
+    public void resetPendingPlayerProgress(Player player) {
+        if (pendingResetUuids.contains(player.getUniqueId())) resetPlayerProgress(player);
+    }
+
     public void markPlayersForReset(Collection<UUID> playerIds) {
         if (!Bukkit.isPrimaryThread()) {
             throw new IllegalStateException("Player reset tracking must be updated on the main thread.");
@@ -689,9 +693,7 @@ public final class WorldManager implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onPlayerJoin(PlayerJoinEvent event) {
-        if (pendingResetUuids.contains(event.getPlayer().getUniqueId())) {
-            resetPlayerProgress(event.getPlayer());
-        }
+        resetPendingPlayerProgress(event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)

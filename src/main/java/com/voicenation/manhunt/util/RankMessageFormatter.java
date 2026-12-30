@@ -10,6 +10,8 @@ import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 
@@ -46,13 +48,36 @@ public final class RankMessageFormatter {
     }
 
     private static Component playerIdentity(JavaPlugin plugin, Player player) {
-        String prefix = luckPermsPrefix(plugin, player).strip();
+        String prefix = trimTrailingPrefixWhitespace(legacyToMiniMessage(luckPermsPrefix(plugin, player)));
         TextColor nameColor = lastPrefixColor(prefix);
         Component name = Component.text(player.getName()).color(nameColor);
         if (prefix.isEmpty()) return name;
         return parsePrefix(plugin, prefix)
                 .append(Component.text(" "))
                 .append(name);
+    }
+
+    private static String trimTrailingPrefixWhitespace(String value) {
+        int cursor = value.length();
+        List<String> trailingTags = new ArrayList<>();
+        while (cursor > 0) {
+            while (cursor > 0 && Character.isWhitespace(value.charAt(cursor - 1))) cursor--;
+            if (cursor > 0 && value.charAt(cursor - 1) == '>') {
+                int tagStart = value.lastIndexOf('<', cursor - 1);
+                if (tagStart >= 0) {
+                    trailingTags.add(value.substring(tagStart, cursor));
+                    cursor = tagStart;
+                    continue;
+                }
+            }
+            break;
+        }
+        if (cursor == 0) return "";
+        StringBuilder trimmed = new StringBuilder(value.substring(0, cursor));
+        for (int index = trailingTags.size() - 1; index >= 0; index--) {
+            trimmed.append(trailingTags.get(index));
+        }
+        return trimmed.toString();
     }
 
     private static String luckPermsPrefix(JavaPlugin plugin, Player player) {
