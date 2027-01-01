@@ -44,6 +44,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.stream.Stream;
 import java.util.concurrent.ConcurrentHashMap;
@@ -68,6 +69,7 @@ public final class WorldManager implements Listener {
     private final File pendingResetFile;
     private final AtomicLong lastMatchId = new AtomicLong();
     private final AtomicBoolean resetInProgress = new AtomicBoolean();
+    private Consumer<UUID> playerProgressResetListener = ignored -> {};
     private final Set<String> deletingWorlds = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final Set<UUID> pendingResetUuids = ConcurrentHashMap.newKeySet();
     private World waitingLobby;
@@ -82,6 +84,10 @@ public final class WorldManager implements Listener {
         worldContainer = plugin.getServer().getWorldContainer().toPath().toAbsolutePath().normalize();
         pendingResetFile = plugin.getDataFolder().toPath().resolve("pending-resets.yml").toFile();
         loadPendingResetUuids();
+    }
+
+    public void setPlayerProgressResetListener(Consumer<UUID> listener) {
+        playerProgressResetListener = java.util.Objects.requireNonNull(listener, "listener");
         Bukkit.getPluginManager().registerEvents(this, plugin);
     }
 
@@ -130,11 +136,16 @@ public final class WorldManager implements Listener {
         }
         if (player == null) throw new IllegalArgumentException("A player is required.");
 
-        player.setStatistic(Statistic.TIME_SINCE_REST, 0);
         player.setStatistic(Statistic.TIME_SINCE_DEATH, 0);
         for (Statistic statistic : Statistic.values()) {
             switch (statistic.getType()) {
-                case UNTYPED -> player.setStatistic(statistic, 0);
+                case UNTYPED -> {
+                    if (statistic != Statistic.PLAY_ONE_MINUTE
+                            && statistic != Statistic.TOTAL_WORLD_TIME
+                            && statistic != Statistic.TIME_SINCE_REST) {
+                        player.setStatistic(statistic, 0);
+                    }
+                }
                 case ITEM -> {
                     for (Material material : Material.values()) {
                         if (material.isItem() && !material.isLegacy()
@@ -213,6 +224,7 @@ public final class WorldManager implements Listener {
                 throw failure;
             }
         }
+        playerProgressResetListener.accept(playerId);
     }
 
     public void resetPendingPlayerProgress(Player player) {

@@ -13,6 +13,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,7 +45,7 @@ public final class LobbyQueueManager {
 
     public record VoteSummary<T>(T option, Map<T, Integer> counts) {}
 
-    private record PrivateParty(UUID partyId, UUID leaderId) {}
+    private record PrivateParty(UUID partyId, UUID leaderId, Set<UUID> allowedPlayerUuids) {}
     private record ExperienceSnapshot(int level, float progress) {}
 
     private static final String CORE_CHANNEL = "voicenation:main";
@@ -182,6 +183,21 @@ public final class LobbyQueueManager {
 
     public boolean isPrivateRound() {
         return matchMode == MatchMode.PRIVATE_PARTY;
+    }
+
+    public boolean isPartyLocked() {
+        return privateParty != null && matchMode == MatchMode.PRIVATE_PARTY;
+    }
+
+    public String allowedPlayerUuidsCsv() {
+        if (!isPartyLocked()) return "";
+        Set<UUID> allowed = new java.util.TreeSet<>(Comparator.comparing(UUID::toString));
+        allowed.add(privateParty.leaderId());
+        allowed.addAll(privateParty.allowedPlayerUuids());
+        partyLeadersByMember.forEach((memberId, leaderId) -> {
+            if (leaderId.equals(privateParty.leaderId())) allowed.add(memberId);
+        });
+        return allowed.stream().map(UUID::toString).collect(java.util.stream.Collectors.joining(","));
     }
 
     public boolean isPartyLeader(Player player) {
@@ -406,7 +422,7 @@ public final class LobbyQueueManager {
 
     public void handlePartyReservation(List<String> values) {
         if (!Bukkit.isPrimaryThread()) throw new IllegalStateException("Party reservations must be handled on the main thread.");
-        if (values.size() != 3 && values.size() != 2) {
+        if (values.size() < 2 || values.size() > 4) {
             plugin.getLogger().warning("Core sent PARTY_RESERVE_PRIVATE with an invalid field count.");
             return;
         }
@@ -417,6 +433,7 @@ public final class LobbyQueueManager {
         }
         UUID partyId;
         UUID leaderId;
+        Set<UUID> allowedPlayerUuids = new java.util.HashSet<>();
         try {
             if (values.size() == 2) {
                 leaderId = UUID.fromString(values.get(1));
@@ -424,6 +441,11 @@ public final class LobbyQueueManager {
             } else {
                 partyId = UUID.fromString(values.get(1));
                 leaderId = UUID.fromString(values.get(2));
+            }
+            if (values.size() == 4 && !values.get(3).isBlank()) {
+                for (String value : values.get(3).split(",")) {
+                    allowedPlayerUuids.add(UUID.fromString(value));
+                }
             }
         } catch (IllegalArgumentException exception) {
             plugin.getLogger().warning("Core sent PARTY_RESERVE_PRIVATE with an invalid party or leader UUID.");
@@ -446,7 +468,8 @@ public final class LobbyQueueManager {
                 suppressAutomaticRestart = false;
             }
             if (newPartyMatch || matchMode == MatchMode.PUBLIC) resetMatchSettings();
-            privateParty = new PrivateParty(partyId, leaderId);
+            allowedPlayerUuids.add(leaderId);
+            privateParty = new PrivateParty(partyId, leaderId, Set.copyOf(allowedPlayerUuids));
             matchMode = MatchMode.PRIVATE_PARTY;
             if (!autoStart && state == LobbyState.STARTING && !manualCountdown) cancelCountdown();
             publishServerStatus();
@@ -495,6 +518,7 @@ public final class LobbyQueueManager {
                 partyLeadersByMember.remove(viewerId);
             }
             playerEnteredLobby(viewer);
+            publishServerStatus();
             return;
         }
 
@@ -525,6 +549,7 @@ public final class LobbyQueueManager {
         for (UUID memberId : members) partyLeadersByMember.put(memberId, leaderId);
         partyDataKnown.add(viewerId);
         playerEnteredLobby(viewer);
+        publishServerStatus();
     }
 
     public boolean startManually(Player requester) {
@@ -833,13 +858,7 @@ public final class LobbyQueueManager {
     }
 
     private void publishServerStatus() {
-        int queuedPlayers = playerCount();
-        int capacity = maxPlayers();
-        for (Player carrier : Bukkit.getOnlinePlayers()) {
-            if (!carrier.isOnline()) continue;
-            sendCore(carrier, "MANHUNT_STATUS", Integer.toString(queuedPlayers), Integer.toString(capacity));
-            return;
-        }
+        plugin.publishManhuntStatus();
     }
 
     private void sendCore(Player player, String action, String... values) {

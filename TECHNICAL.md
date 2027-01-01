@@ -38,7 +38,9 @@ Created void-world names are persisted in `void-worlds` so `/world tp` reloads t
 
 ## Playtime and database
 
-Join, quit, and the 60-second task write local playtime to `vn_server_playtime` with an upsert that keeps the greater value. `%voicenation_playtime%` and `%voicenation_playtime_seconds%` read an in-memory sum of other backend rows and add `Statistic.PLAY_ONE_MINUTE / 20` from the current backend. Other-backend rows are queried asynchronously on join and once every 60 seconds.
+Join, quit, and the 60-second task write local playtime to `vn_server_playtime` with an upsert that keeps the greater value. `%voicenation_playtime%` and `%voicenation_playtime_seconds%` read an in-memory sum of other backend rows and use the greater of `Statistic.PLAY_ONE_MINUTE / 20` and the saved local DB row as their baseline. They also accumulate statistic increases from the last sample, so a previously reset statistic cannot pin the displayed value at the DB baseline. DB values are queried asynchronously on join and once every 60 seconds; the local DB baseline is also refreshed after player progress resets. `WorldManager.resetPlayerProgress()` preserves `PLAY_ONE_MINUTE`, `TOTAL_WORLD_TIME`, and `TIME_SINCE_REST`.
+
+Manhunt status (`state`, online player count, capacity, party lock, and allowed party UUIDs) is published to Core when it changes and every 3 seconds. Core discovers `manhunt-*` backends dynamically and routes only to live, recently-heartbeating open lobbies with enough capacity, reserving slots for an online party leader's group while connections are in flight.
 
 The shared `vn_players` table is expected to exist. Startup ensures its legacy total-playtime column and `vn_server_playtime` exist, then migrates positive legacy totals into a `lobby` row only when no server rows exist. Database settings are read from `config.yml`; `VN_DB_USERNAME` and `VN_DB_PASSWORD` override the configured credentials. `server-name` must match this backend's Velocity name.
 

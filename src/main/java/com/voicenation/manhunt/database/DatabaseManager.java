@@ -130,6 +130,25 @@ public final class DatabaseManager implements AutoCloseable {
         }, executor);
     }
 
+    public CompletableFuture<Long> localServerPlaytime(UUID uuid) {
+        String serverName = plugin.getConfig().getString("server-name", "manhunt-1").toLowerCase(Locale.ROOT);
+        return start().thenApplyAsync(ignored -> {
+            try (Connection connection = dataSource.getConnection();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "SELECT COALESCE(MAX(seconds), 0) FROM vn_server_playtime "
+                                 + "WHERE uuid=? AND server_name=?")) {
+                statement.setString(1, uuid.toString());
+                statement.setString(2, serverName);
+                try (ResultSet result = statement.executeQuery()) {
+                    if (!result.next()) throw new SQLException("Local-server playtime query returned no result.");
+                    return result.getLong(1);
+                }
+            } catch (SQLException exception) {
+                throw new CompletionException(exception);
+            }
+        }, executor);
+    }
+
     public CompletableFuture<Void> incrementManhuntScore(UUID uuid, String username) {
         return start().thenRunAsync(() -> {
             try (Connection connection = dataSource.getConnection();

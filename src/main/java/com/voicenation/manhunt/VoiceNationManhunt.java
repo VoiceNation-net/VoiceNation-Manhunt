@@ -65,6 +65,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     private TabHook tabHook;
     private BukkitTask playtimeSyncTask;
     private BukkitTask matchStateSyncTask;
+    private BukkitTask manhuntStatusSyncTask;
     private CompletableFuture<World> worldInitialization;
     private String lastReportedMatchState;
     private long lastMatchStateSentAt;
@@ -125,6 +126,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
             Bukkit.getScheduler().runTaskLater(this, lobbyGuiListener::refreshOnlineHotbars, 1L);
         }));
         playtimeCache = new PlaytimeCache(this, database);
+        worldManager.setPlayerProgressResetListener(playtimeCache::refreshLocalServerPlaytime);
 
         getServer().getPluginManager().registerEvents(this, this);
         PluginCommand worldCommand = Objects.requireNonNull(getCommand("world"), "Missing /world in plugin.yml.");
@@ -171,6 +173,8 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         Bukkit.getScheduler().runTask(this, this::registerAvailableIntegrations);
         matchStateSyncTask = Bukkit.getScheduler().runTaskTimer(this,
                 () -> publishMatchState(matchManager.gameState()), 20L, 20L);
+        manhuntStatusSyncTask = getServer().getScheduler().runTaskTimer(this,
+                this::publishManhuntStatus, 1L, 3L * 20L);
         getLogger().info("VoiceNation-Manhunt v" + getDescription().getVersion() + " enabled.");
     }
 
@@ -210,6 +214,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     public void onDisable() {
         if (playtimeSyncTask != null) playtimeSyncTask.cancel();
         if (matchStateSyncTask != null) matchStateSyncTask.cancel();
+        if (manhuntStatusSyncTask != null) manhuntStatusSyncTask.cancel();
         if (tabHook != null) tabHook.close();
         if (matchManager != null) matchManager.shutdown();
         if (lobbyQueueManager != null) lobbyQueueManager.shutdown();
@@ -260,6 +265,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         });
         playtimeCache.refresh(player.getUniqueId());
         synchronizePlaytime(player);
+        publishManhuntStatus();
     }
 
     @EventHandler
@@ -267,10 +273,11 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         Player player = event.getPlayer();
         event.quitMessage(RankMessageFormatter.left(this, player));
         synchronizePlaytime(player);
+        Bukkit.getScheduler().runTaskLater(this, this::publishManhuntStatus, 1L);
     }
 
     private void synchronizePlaytime(Player player) {
-        long seconds = Math.max(0, player.getStatistic(Statistic.PLAY_ONE_MINUTE) / 20L);
+        long seconds = playtimeCache.localServerSeconds(player);
         UUID uuid = player.getUniqueId();
         CompletableFuture<Void> write = database.synchronizePlaytime(uuid, player.getName(),
                 player.getName().startsWith("."), seconds);
@@ -283,6 +290,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     }
 
     private void publishMatchState(MatchManager.GameState state) {
+        publishManhuntStatus();
         String stateName = state.name();
         boolean stateChanged = !stateName.equals(lastReportedMatchState);
         long now = System.currentTimeMillis();
@@ -299,6 +307,18 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
             lastReportedMatchState = stateName;
             lastMatchStateSentAt = now;
         }
+    }
+
+    public void publishManhuntStatus() {
+        if (!isEnabled() || lobbyQueueManager == null || matchManager == null) return;
+        List<Player> carriers = List.copyOf(Bukkit.getOnlinePlayers());
+        if (carriers.isEmpty()) return;
+        int onlineCount = carriers.size();
+        String state = onlineCount == 0 ? "WAITING" : matchManager.gameState().name();
+        boolean partyLocked = onlineCount > 0 && lobbyQueueManager.isPartyLocked();
+        sendCore(carriers.get(0), "MANHUNT_STATUS", state, Integer.toString(onlineCount),
+                Integer.toString(lobbyQueueManager.maxPlayers()), Boolean.toString(partyLocked),
+                partyLocked ? lobbyQueueManager.allowedPlayerUuidsCsv() : "");
     }
 
     private long playtimeSeconds(Player player) {
