@@ -5,6 +5,7 @@ import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.MiniMessage;
+import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
@@ -19,6 +20,7 @@ public final class GuiTitleBuilder {
     private static final MiniMessage MINI_MESSAGE = MiniMessage.miniMessage();
     private static final Key DEFAULT_FONT = Key.key("voicenation", "gui");
     private static final String DEFAULT_PREFIX = "\uF808";
+    private static final int TRANSPARENT_SLOT_MODEL_DATA = 1001;
     private static final Set<String> INVALID_COLOR_WARNINGS = ConcurrentHashMap.newKeySet();
 
     private final VoiceNationManhunt plugin;
@@ -70,6 +72,16 @@ public final class GuiTitleBuilder {
         ItemMeta meta = item.getItemMeta();
         if (meta == null) return;
         meta.setCustomModelData(customModelData);
+        item.setItemMeta(meta);
+    }
+
+    public void hideFillerIfEnabled(ItemStack item, String menuId) {
+        if (item == null || !textures.getBoolean(menuId + ".enabled", false)) return;
+        item.setType(Material.PAPER);
+        ItemMeta meta = item.getItemMeta();
+        if (meta == null) return;
+        meta.displayName(Component.empty());
+        meta.setCustomModelData(TRANSPARENT_SLOT_MODEL_DATA);
         item.setItemMeta(meta);
     }
 

@@ -500,6 +500,7 @@ public final class LobbyGuiListener implements Listener {
         ItemStack filler = createItem(Material.GRAY_STAINED_GLASS_PANE, "", List.of());
         String menuId = guiMenuId(inventory);
         plugin.guiTitleBuilder().applyCustomModelData(filler, menuId, "filler");
+        plugin.guiTitleBuilder().hideFillerIfEnabled(filler, menuId);
         for (int slot = 0; slot < inventory.getSize(); slot++) inventory.setItem(slot, filler);
     }
 

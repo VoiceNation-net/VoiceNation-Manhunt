@@ -1,4 +1,4 @@
-# VoiceNation-Manhunt 1.12.1
+# VoiceNation-Manhunt 1.12.2
 
 World-management and infrastructure plugin for Purpur, built with Java 25 and Gradle Kotlin DSL. It contains no match gameplay, queue, role-selection, or inventory-item logic.
 

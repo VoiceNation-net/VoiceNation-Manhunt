@@ -430,6 +430,7 @@ public final class MatchListener implements Listener {
                 .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE));
         filler.setItemMeta(fillerMeta);
         plugin.guiTitleBuilder().applyCustomModelData(filler, "main-menu", "filler");
+        plugin.guiTitleBuilder().hideFillerIfEnabled(filler, "main-menu");
         for (int slot = 0; slot < inventory.getSize(); slot++) inventory.setItem(slot, filler);
 
         int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25,
