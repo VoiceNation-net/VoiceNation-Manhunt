@@ -142,6 +142,28 @@ public final class LobbyQueueManager {
         publishServerStatus();
     }
 
+    public void resetForRecovery() {
+        if (countdownTask != null) {
+            countdownTask.cancel();
+            countdownTask = null;
+        }
+        queueOrder.clear();
+        savedExperience.clear();
+        partyLeadersByMember.clear();
+        lastPartyDataRequest.clear();
+        partyDataKnown.clear();
+        privateParty = null;
+        matchMode = MatchMode.PUBLIC;
+        state = LobbyState.WAITING;
+        secondsRemaining = 0;
+        maxCountdown = 0;
+        manualCountdown = false;
+        suppressAutomaticRestart = false;
+        autoStart = true;
+        resetMatchSettings();
+        publishServerStatus();
+    }
+
     public RoleChoice roleChoice(UUID playerId) {
         return rolePreferences.getOrDefault(playerId, RoleChoice.RANDOM);
     }

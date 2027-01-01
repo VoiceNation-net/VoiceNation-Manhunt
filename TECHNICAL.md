@@ -1,4 +1,4 @@
-# VoiceNation-Manhunt 1.9.2
+# VoiceNation-Manhunt 1.10.1
 
 World-management and infrastructure plugin for Purpur, built with Java 25 and Gradle Kotlin DSL. It contains no match gameplay, queue, role-selection, or inventory-item logic.
 
@@ -6,7 +6,7 @@ World-management and infrastructure plugin for Purpur, built with Java 25 and Gr
 
 | Class | Responsibility |
 |---|---|
-| `VoiceNationManhunt` | STARTUP plugin lifecycle, playtime sync, Core messaging, Velocity Connect, and `/world` registration. |
+| `VoiceNationManhunt` | STARTUP plugin lifecycle, playtime sync, Core status heartbeat, match watchdog, Velocity Connect, and `/world` registration. |
 | `VoidChunkGenerator` | Empty chunk generator with all vanilla generation stages disabled. |
 | `WorldManager` | `waiting_lobby`, unique match-world generations, startup cleanup, safe teleport locations, portal routing, and asynchronous world-folder deletion. |
 | `WorldCommand` | Permission-protected `/world` create, tp, list, setspawn, resetgame, and delete subcommands with tab completion. |
@@ -14,6 +14,8 @@ World-management and infrastructure plugin for Purpur, built with Java 25 and Gr
 | `InteractableCommand` | Creates/removes exact-block `interactable` markers in `waiting_lobby`. |
 | `DatabaseManager` | HikariCP/MariaDB connection, playtime upserts, and asynchronous other-backend playtime queries. |
 | `PlaytimeCache` | Refreshes online players' other-backend playtime on join and every 60 seconds; adds the current backend's live statistic when read. |
+| `MatchManager` | Match state, reconnect grace sessions, round lifecycle, and emergency recovery to `WAITING`. |
+| `LobbyQueueManager` | Lobby queue, party reservation, and clearing stale state during emergency recovery. |
 | `ManhuntExpansion` | PlaceholderAPI `voicenation` expansion for network playtime and scoreboard defaults. |
 | `TabHook` | Optional local TAB API placeholders, isolated behind a class-presence check; TAB-Bridge uses PlaceholderAPI expansion placeholders. |
 
@@ -41,6 +43,8 @@ Created void-world names are persisted in `void-worlds` so `/world tp` reloads t
 Join, quit, and the 60-second task write local playtime to `vn_server_playtime` with an upsert that keeps the greater value. `%voicenation_playtime%` and `%voicenation_playtime_seconds%` read an in-memory sum of other backend rows and use the greater of `Statistic.PLAY_ONE_MINUTE / 20` and the saved local DB row as their baseline. They also accumulate statistic increases from the last sample, so a previously reset statistic cannot pin the displayed value at the DB baseline. DB values are queried asynchronously on join and once every 60 seconds; the local DB baseline is also refreshed after player progress resets. `WorldManager.resetPlayerProgress()` preserves `PLAY_ONE_MINUTE`, `TOTAL_WORLD_TIME`, and `TIME_SINCE_REST`.
 
 Manhunt status (`state`, online player count, capacity, party lock, and allowed party UUIDs) is published to Core when it changes and every 3 seconds. Core discovers `manhunt-*` backends dynamically and routes only to live, recently-heartbeating open lobbies with enough capacity, reserving slots for an online party leader's group while connections are in flight.
+
+On restart, `MatchManager` and `LobbyQueueManager` start in `WAITING` with no in-memory reconnect sessions or party reservation, and `WorldManager.initialize()` unloads and removes stale match worlds before generating a clean world set. If the last player leaves during a round, Manhunt reports an unlocked `WAITING` status immediately and recovers on the next tick, cancelling round/reconnect tasks and running the regular world reset. During recovery, Core sees `WAITING` with party access unlocked, while match-state heartbeats remain suppressed until cleanup completes. A 5-second watchdog performs the same recovery when a server is empty, an active round has no online runner or hunter, or the state exceeds its 3-minute (`WAITING_FOR_RUNNER`, `ENDING`) or 4-hour (`INGAME`, `PAUSED`) limit. `WAITING` and `STARTING` are joinable whenever capacity permits, except for players outside a fresh private-party reservation; routing failure messages are English.
 
 The shared `vn_players` table is expected to exist. Startup ensures its legacy total-playtime column and `vn_server_playtime` exist, then migrates positive legacy totals into a `lobby` row only when no server rows exist. Database settings are read from `config.yml`; `VN_DB_USERNAME` and `VN_DB_PASSWORD` override the configured credentials. `server-name` must match this backend's Velocity name.
 

@@ -74,6 +74,8 @@ public final class MatchManager {
     private long matchEndedAt;
     private long headstartEndsAt;
     private long pausedAt;
+    private long stateEnteredAtMillis = System.currentTimeMillis();
+    private boolean recoveryInProgress;
     private GameState pausedFromState;
     private BukkitTask matchTask;
     private BukkitTask resetTask;
@@ -90,6 +92,70 @@ public final class MatchManager {
 
     public GameState gameState() {
         return gameState;
+    }
+
+    public long stateDurationMillis() {
+        return Math.max(0, System.currentTimeMillis() - stateEnteredAtMillis);
+    }
+
+    public boolean recoveryInProgress() {
+        return recoveryInProgress;
+    }
+
+    public boolean hasOnlineRunner() {
+        return !onlinePlayers(livingRunners).isEmpty();
+    }
+
+    public boolean hasOnlineHunter() {
+        return !onlinePlayers(livingHunters).isEmpty();
+    }
+
+    public void recoverToWaiting(String reason) {
+        requireMainThread();
+        if (gameState == GameState.WAITING || recoveryInProgress) return;
+        recoveryInProgress = true;
+        plugin.getLogger().warning("Resetting Manhunt server to WAITING: " + reason);
+
+        if (matchTask != null) {
+            matchTask.cancel();
+            matchTask = null;
+        }
+        if (resetTask != null) {
+            resetTask.cancel();
+            resetTask = null;
+        }
+        if (fireworkTask != null) {
+            fireworkTask.cancel();
+            fireworkTask = null;
+        }
+        for (UUID playerId : teams.keySet()) {
+            worldManager.markPlayersForReset(List.of(playerId));
+        }
+        clearMatchData();
+        trackerCompassManager.clearMatchData();
+        matchSettings = new MatchSettings();
+        matchStartedAt = 0;
+        matchEndedAt = 0;
+        headstartEndsAt = 0;
+        pausedAt = 0;
+        pausedFromState = null;
+        queueManager.resetForRecovery();
+
+        worldManager.resetGameWorlds().whenComplete((world, failure) ->
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (failure != null) {
+                        recoveryInProgress = false;
+                        plugin.getLogger().log(Level.SEVERE,
+                                "Could not finish the emergency Manhunt world reset.", failure);
+                        return;
+                    }
+                    transitionTo(GameState.WAITING);
+                    recoveryInProgress = false;
+                    for (Player player : Bukkit.getOnlinePlayers()) {
+                        queueManager.playerEnteredLobby(player);
+                    }
+                    plugin.publishManhuntStatus();
+                }));
     }
 
     public void setStateChangeListener(Consumer<GameState> listener) {
@@ -955,6 +1021,7 @@ public final class MatchManager {
     private void transitionTo(GameState state) {
         if (gameState == state) return;
         gameState = state;
+        stateEnteredAtMillis = System.currentTimeMillis();
         stateChangeListener.accept(state);
     }
 

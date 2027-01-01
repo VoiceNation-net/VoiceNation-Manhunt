@@ -66,6 +66,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     private BukkitTask playtimeSyncTask;
     private BukkitTask matchStateSyncTask;
     private BukkitTask manhuntStatusSyncTask;
+    private BukkitTask matchWatchdogTask;
     private CompletableFuture<World> worldInitialization;
     private String lastReportedMatchState;
     private long lastMatchStateSentAt;
@@ -124,6 +125,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
             protectionListener.protectLoadedCushions();
             worldInitialization.complete(world);
             Bukkit.getScheduler().runTaskLater(this, lobbyGuiListener::refreshOnlineHotbars, 1L);
+            publishManhuntStatus();
         }));
         playtimeCache = new PlaytimeCache(this, database);
         worldManager.setPlayerProgressResetListener(playtimeCache::refreshLocalServerPlaytime);
@@ -175,6 +177,9 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
                 () -> publishMatchState(matchManager.gameState()), 20L, 20L);
         manhuntStatusSyncTask = getServer().getScheduler().runTaskTimer(this,
                 this::publishManhuntStatus, 1L, 3L * 20L);
+        matchWatchdogTask = getServer().getScheduler().runTaskTimer(this,
+                this::checkMatchWatchdog, 100L, 100L);
+        Bukkit.getScheduler().runTask(this, this::publishManhuntStatus);
         getLogger().info("VoiceNation-Manhunt v" + getDescription().getVersion() + " enabled.");
     }
 
@@ -215,6 +220,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         if (playtimeSyncTask != null) playtimeSyncTask.cancel();
         if (matchStateSyncTask != null) matchStateSyncTask.cancel();
         if (manhuntStatusSyncTask != null) manhuntStatusSyncTask.cancel();
+        if (matchWatchdogTask != null) matchWatchdogTask.cancel();
         if (tabHook != null) tabHook.close();
         if (matchManager != null) matchManager.shutdown();
         if (lobbyQueueManager != null) lobbyQueueManager.shutdown();
@@ -273,7 +279,16 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         Player player = event.getPlayer();
         event.quitMessage(RankMessageFormatter.left(this, player));
         synchronizePlaytime(player);
+        if (Bukkit.getOnlinePlayers().size() <= 1) {
+            publishManhuntStatus(player, 0);
+        }
         Bukkit.getScheduler().runTaskLater(this, this::publishManhuntStatus, 1L);
+        Bukkit.getScheduler().runTask(this, () -> {
+            if (Bukkit.getOnlinePlayers().isEmpty()
+                    && matchManager.gameState() != MatchManager.GameState.WAITING) {
+                matchManager.recoverToWaiting("The server became empty.");
+            }
+        });
     }
 
     private void synchronizePlaytime(Player player) {
@@ -290,6 +305,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     }
 
     private void publishMatchState(MatchManager.GameState state) {
+        if (matchManager.recoveryInProgress()) return;
         publishManhuntStatus();
         String stateName = state.name();
         boolean stateChanged = !stateName.equals(lastReportedMatchState);
@@ -310,15 +326,53 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     }
 
     public void publishManhuntStatus() {
-        if (!isEnabled() || lobbyQueueManager == null || matchManager == null) return;
+        if (!isEnabled() || lobbyQueueManager == null || matchManager == null
+                || worldInitialization == null || !worldInitialization.isDone()
+                || worldInitialization.isCompletedExceptionally()) return;
         List<Player> carriers = List.copyOf(Bukkit.getOnlinePlayers());
         if (carriers.isEmpty()) return;
-        int onlineCount = carriers.size();
-        String state = onlineCount == 0 ? "WAITING" : matchManager.gameState().name();
-        boolean partyLocked = onlineCount > 0 && lobbyQueueManager.isPartyLocked();
-        sendCore(carriers.get(0), "MANHUNT_STATUS", state, Integer.toString(onlineCount),
+        publishManhuntStatus(carriers.get(0), carriers.size());
+    }
+
+    private void publishManhuntStatus(Player carrier, int onlineCount) {
+        if (!isEnabled() || lobbyQueueManager == null || matchManager == null
+                || worldInitialization == null || !worldInitialization.isDone()
+                || worldInitialization.isCompletedExceptionally() || !carrier.isOnline()) return;
+        boolean recovering = matchManager.recoveryInProgress();
+        String state = onlineCount == 0 || recovering ? "WAITING" : matchManager.gameState().name();
+        boolean partyLocked = onlineCount > 0 && !recovering && lobbyQueueManager.isPartyLocked();
+        sendCore(carrier, "MANHUNT_STATUS", state, Integer.toString(onlineCount),
                 Integer.toString(lobbyQueueManager.maxPlayers()), Boolean.toString(partyLocked),
                 partyLocked ? lobbyQueueManager.allowedPlayerUuidsCsv() : "");
+    }
+
+    private void checkMatchWatchdog() {
+        if (!isEnabled() || matchManager == null) return;
+        MatchManager.GameState state = matchManager.gameState();
+        if (state == MatchManager.GameState.WAITING) return;
+        if (Bukkit.getOnlinePlayers().isEmpty()) {
+            matchManager.recoverToWaiting("The watchdog found a non-WAITING state with no online players.");
+            return;
+        }
+        if ((state == MatchManager.GameState.WAITING_FOR_RUNNER
+                || state == MatchManager.GameState.HEADSTART
+                || state == MatchManager.GameState.INGAME
+                || state == MatchManager.GameState.PAUSED)
+                && (!matchManager.hasOnlineRunner() || !matchManager.hasOnlineHunter())) {
+            matchManager.recoverToWaiting("The watchdog found an active match without online players on both teams.");
+            return;
+        }
+
+        long stateDuration = matchManager.stateDurationMillis();
+        boolean timedOut = state == MatchManager.GameState.WAITING_FOR_RUNNER
+                && stateDuration > TimeUnit.MINUTES.toMillis(3)
+                || state == MatchManager.GameState.ENDING
+                && stateDuration > TimeUnit.MINUTES.toMillis(3)
+                || (state == MatchManager.GameState.INGAME || state == MatchManager.GameState.PAUSED)
+                && stateDuration > TimeUnit.HOURS.toMillis(4);
+        if (timedOut) {
+            matchManager.recoverToWaiting("The watchdog timed out a stuck " + state + " state.");
+        }
     }
 
     private long playtimeSeconds(Player player) {
