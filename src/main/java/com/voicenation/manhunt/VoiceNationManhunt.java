@@ -157,7 +157,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         forceStartCommand.setExecutor(new ForceStartCommand(lobbyQueueManager));
         PluginCommand manhuntCommand = Objects.requireNonNull(
                 getCommand("manhunt"), "Missing /manhunt in plugin.yml.");
-        ManhuntCommand manhuntExecutor = new ManhuntCommand(lobbyQueueManager);
+        ManhuntCommand manhuntExecutor = new ManhuntCommand(this, lobbyQueueManager);
         manhuntCommand.setExecutor(manhuntExecutor);
         manhuntCommand.setTabCompleter(manhuntExecutor);
         PluginCommand rejoinCommand = Objects.requireNonNull(getCommand("rejoin"), "Missing /rejoin in plugin.yml.");
@@ -438,6 +438,13 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
 
     public GuiTitleBuilder guiTitleBuilder() {
         return Objects.requireNonNull(guiTitleBuilder, "GUI title builder has not initialized.");
+    }
+
+    public void reloadManhuntConfiguration() {
+        saveDefaultConfig();
+        saveResource("gui-textures.yml", false);
+        reloadConfig();
+        guiTitleBuilder().reload();
     }
 
     private void sendConnect(Player player, String serverName) {

@@ -1,5 +1,6 @@
 package com.voicenation.manhunt.commands;
 
+import com.voicenation.manhunt.VoiceNationManhunt;
 import com.voicenation.manhunt.managers.LobbyQueueManager;
 import com.voicenation.manhunt.managers.LobbyQueueManager.RoleChoice;
 import com.voicenation.manhunt.managers.MatchSettings;
@@ -17,18 +18,26 @@ import java.util.Locale;
 public final class ManhuntCommand implements CommandExecutor, TabCompleter {
     private static final String PREFIX =
             "<gradient:#E03CE0:#FF55FF><bold>VoiceNation</bold></gradient> <dark_gray>┃ <gray>";
+    private static final String ADMIN_PERMISSION = "voicenation.manhunt.admin";
     private static final MiniMessage MINI_MESSAGE = MiniMessage.miniMessage();
     private static final List<String> SUBCOMMANDS = List.of(
-            "role", "vote", "ratio", "headstart", "deathmode", "portals", "start", "extend", "autostart");
+            "role", "vote", "ratio", "headstart", "deathmode", "portals", "start", "extend", "autostart",
+            "reload");
 
+    private final VoiceNationManhunt plugin;
     private final LobbyQueueManager queueManager;
 
-    public ManhuntCommand(LobbyQueueManager queueManager) {
+    public ManhuntCommand(VoiceNationManhunt plugin, LobbyQueueManager queueManager) {
+        this.plugin = plugin;
         this.queueManager = queueManager;
     }
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (args.length > 0 && args[0].equalsIgnoreCase("reload")) {
+            reload(sender, args);
+            return true;
+        }
         if (!(sender instanceof Player player)) {
             tell(sender, "This command can only be used by a player.");
             return true;
@@ -55,7 +64,12 @@ public final class ManhuntCommand implements CommandExecutor, TabCompleter {
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (args.length == 1) return matching(SUBCOMMANDS, args[0]);
+        if (args.length == 1) {
+            List<String> available = sender.hasPermission(ADMIN_PERMISSION)
+                    ? SUBCOMMANDS
+                    : SUBCOMMANDS.stream().filter(value -> !value.equals("reload")).toList();
+            return matching(available, args[0]);
+        }
         if (args.length != 2) return List.of();
 
         return switch (args[0].toLowerCase(Locale.ROOT)) {
@@ -219,13 +233,26 @@ public final class ManhuntCommand implements CommandExecutor, TabCompleter {
         }
     }
 
+    private void reload(CommandSender sender, String[] args) {
+        if (!sender.hasPermission(ADMIN_PERMISSION)) {
+            tell(sender, "You do not have permission to reload Manhunt configuration.");
+            return;
+        }
+        if (args.length != 1) {
+            tell(sender, "Usage: /manhunt reload");
+            return;
+        }
+        plugin.reloadManhuntConfiguration();
+        tell(sender, "VoiceNation-Manhunt configuration and gui-textures.yml reloaded!");
+    }
+
     private List<String> matching(List<String> values, String prefix) {
         String normalizedPrefix = prefix.toLowerCase(Locale.ROOT);
         return values.stream().filter(value -> value.toLowerCase(Locale.ROOT).startsWith(normalizedPrefix)).toList();
     }
 
     private void sendUsage(Player player) {
-        tell(player, "Usage: /mh <role|vote|ratio|headstart|deathmode|portals|start|extend|autostart>");
+        tell(player, "Usage: /mh <role|vote|ratio|headstart|deathmode|portals|start|extend|autostart|reload>");
     }
 
     private void tell(CommandSender sender, String message) {

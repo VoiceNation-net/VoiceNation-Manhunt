@@ -22,12 +22,17 @@ public final class GuiTitleBuilder {
     private static final Set<String> INVALID_COLOR_WARNINGS = ConcurrentHashMap.newKeySet();
 
     private final VoiceNationManhunt plugin;
-    private final YamlConfiguration textures;
+    private volatile YamlConfiguration textures;
 
     public GuiTitleBuilder(VoiceNationManhunt plugin) {
         this.plugin = plugin;
+        reload();
+    }
+
+    public void reload() {
         File configFile = new File(plugin.getDataFolder(), "gui-textures.yml");
         textures = YamlConfiguration.loadConfiguration(configFile);
+        INVALID_COLOR_WARNINGS.clear();
     }
 
     public Component build(Player player, String menuId, String fallbackMiniMessage) {

@@ -1,4 +1,4 @@
-# VoiceNation-Manhunt 1.11.3
+# VoiceNation-Manhunt 1.12.0
 
 World-management and infrastructure plugin for Purpur, built with Java 25 and Gradle Kotlin DSL. It contains no match gameplay, queue, role-selection, or inventory-item logic.
 
@@ -47,7 +47,7 @@ Manhunt status (`state`, online player count, capacity, party lock, and allowed 
 
 On restart, `MatchManager` and `LobbyQueueManager` start in `WAITING` with no in-memory reconnect sessions or party reservation, and `WorldManager.initialize()` unloads and removes stale match worlds before generating a clean world set. If the last player leaves during a round, Manhunt reports an unlocked `WAITING` status immediately and recovers on the next tick, cancelling round/reconnect tasks and running the regular world reset. During recovery, Core sees `WAITING` with party access unlocked, while match-state heartbeats remain suppressed until cleanup completes. A 5-second watchdog performs the same recovery when a server is empty, an active round has no online runner or hunter, or the state exceeds its 3-minute (`WAITING_FOR_RUNNER`, `ENDING`) or 4-hour (`INGAME`, `PAUSED`) limit. `WAITING` and `STARTING` are joinable whenever capacity permits, except for players outside a fresh private-party reservation; routing failure messages are English.
 
-GUI inventory titles are built by `GuiTitleBuilder` and configured in `gui-textures.yml`. All custom textures default to disabled, preserving the original MiniMessage titles; Bedrock UUIDs also use those titles. The pack template and build steps are documented in `Anleitungen/Admin & Technik/VoiceNation – Custom-GUI-Texturepack.md`.
+GUI inventory titles are built by `GuiTitleBuilder` and configured in this plugin's `gui-textures.yml`, which contains only the nine Manhunt menus. All custom textures default to disabled, preserving the original MiniMessage titles; Bedrock UUIDs also use those titles. VoiceNation-Lobby maintains its own Lobby-only texture configuration. The pack template and build steps are documented in `Anleitungen/Admin & Technik/VoiceNation – Custom-GUI-Texturepack.md`.
 
 The Manhunt TAB integration registers placeholders only; it does not send header/footer changes or create sorting teams. A departing player's `%voicenation_manhunt_role_order%` is immediately reset to `0`, including while reconnect grace retains their match role. On the proxy, a Manhunt-to-lobby switch resets that placeholder cache and re-evaluates TAB layouts for all players on the destination server after 250 ms and 750 ms; delayed refreshes are guarded against subsequent server changes.
 
@@ -73,3 +73,5 @@ Join, leave, and death announcements use the player's LuckPerms prefix and its l
 | `/world setspawn` | Save the caller's exact position as `waiting-lobby-spawn`. |
 | `/world resetgame` | Reset online player progress and replace the active match-world generation without a server restart. |
 | `/world delete <worldName>` | Unload a temporary world and delete its folder asynchronously. |
+
+`/manhunt reload` uses the same `voicenation.manhunt.admin` permission. It reloads `config.yml` and `gui-textures.yml` without restarting the server; a missing default file is recreated before loading. New GUI texture settings apply the next time a menu is opened. The Core proxy currently has no reload command or GUI-title consumer.
