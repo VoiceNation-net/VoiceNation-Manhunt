@@ -66,6 +66,7 @@ public final class MatchManager {
     private final Map<UUID, Location> podiumFrozenLocations = new HashMap<>();
     private final Set<UUID> livingRunners = ConcurrentHashMap.newKeySet();
     private final Set<UUID> livingHunters = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> tabDepartedPlayers = ConcurrentHashMap.newKeySet();
 
     private volatile GameState gameState = GameState.WAITING;
     private Consumer<GameState> stateChangeListener = ignored -> {};
@@ -108,6 +109,20 @@ public final class MatchManager {
 
     public boolean hasOnlineHunter() {
         return !onlinePlayers(livingHunters).isEmpty();
+    }
+
+    public boolean hasActiveReconnectGrace(Team team) {
+        long now = System.currentTimeMillis();
+        return reconnectSessions.values().stream()
+                .anyMatch(snapshot -> snapshot.team() == team && snapshot.expiresAt() > now);
+    }
+
+    public void markPlayerDeparted(UUID playerId) {
+        tabDepartedPlayers.add(playerId);
+    }
+
+    public void markPlayerReturned(UUID playerId) {
+        tabDepartedPlayers.remove(playerId);
     }
 
     public void recoverToWaiting(String reason) {
@@ -302,6 +317,7 @@ public final class MatchManager {
         }
         restoreSnapshot(player, snapshot);
         reconnectSessions.remove(playerId);
+        markPlayerReturned(playerId);
         BukkitTask expiry = reconnectExpiryTasks.remove(playerId);
         if (expiry != null) expiry.cancel();
         playerNames.put(playerId, player.getName());
@@ -373,6 +389,7 @@ public final class MatchManager {
     }
 
     public String roleOrderPlaceholder(UUID playerId) {
+        if (tabDepartedPlayers.contains(playerId)) return "0";
         if (isSpectator(playerId)) return "3";
         Team team = teams.get(playerId);
         if (team == Team.SPEEDRUNNER) return "1";
@@ -479,6 +496,7 @@ public final class MatchManager {
 
     public void playerQuit(Player player) {
         UUID playerId = player.getUniqueId();
+        markPlayerDeparted(playerId);
         frozenLocations.remove(playerId);
         if (gameState != GameState.WAITING_FOR_RUNNER && gameState != GameState.HEADSTART
                 && gameState != GameState.INGAME && gameState != GameState.PAUSED) return;
@@ -1012,6 +1030,7 @@ public final class MatchManager {
         cancelReconnectSessions();
         teams.clear();
         playerNames.clear();
+        tabDepartedPlayers.clear();
         runnerSpawns.clear();
         hunterSpawns.clear();
         livingRunners.clear();

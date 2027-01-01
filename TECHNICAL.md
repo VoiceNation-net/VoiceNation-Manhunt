@@ -1,4 +1,4 @@
-# VoiceNation-Manhunt 1.11.0
+# VoiceNation-Manhunt 1.11.1
 
 World-management and infrastructure plugin for Purpur, built with Java 25 and Gradle Kotlin DSL. It contains no match gameplay, queue, role-selection, or inventory-item logic.
 
@@ -49,13 +49,13 @@ On restart, `MatchManager` and `LobbyQueueManager` start in `WAITING` with no in
 
 GUI inventory titles are built by `GuiTitleBuilder` and configured in `gui-textures.yml`. All custom textures default to disabled, preserving the original MiniMessage titles; Bedrock UUIDs also use those titles. The pack template and build steps are documented in `Anleitungen/Admin & Technik/VoiceNation – Custom-GUI-Texturepack.md`.
 
-The Manhunt TAB integration registers placeholders only; it does not send header/footer changes or create sorting teams. Quit/join cleanup clears this plugin's own hidden-player state, and Core refreshes TAB placeholders after `ServerPostConnectEvent` with a connection-generation guard so a late refresh cannot overwrite the next server's state.
+The Manhunt TAB integration registers placeholders only; it does not send header/footer changes or create sorting teams. A departing player's `%voicenation_manhunt_role_order%` is immediately reset to `0`, including while reconnect grace retains their match role. On the proxy, a Manhunt-to-lobby switch resets that placeholder cache and re-evaluates TAB layouts for all players on the destination server after 250 ms and 750 ms; delayed refreshes are guarded against subsequent server changes.
 
 The shared `vn_players` table is expected to exist. Startup ensures its legacy total-playtime column and `vn_server_playtime` exist, then migrates positive legacy totals into a `lobby` row only when no server rows exist. Database settings are read from `config.yml`; `VN_DB_USERNAME` and `VN_DB_PASSWORD` override the configured credentials. `server-name` must match this backend's Velocity name.
 
 ## Placeholders
 
-PlaceholderAPI and TAB-Bridge expose `%voicenation_playtime%` and `%voicenation_playtime_seconds%` from the live network-playtime cache. Registration is retried one tick after startup and on the corresponding plugin-enable event. The placeholders include `%voicenation_manhunt_role_order%` (`1` runner, `2` hunter, `3` spectator, `4` waiting/lobby) and `%voicenation_manhunt_tab_prefix%` (role badge only while a match is active). The four scoreboard placeholders retain their pre-match defaults: `%voicenation_manhunt_role%` (`<yellow>Waiting</yellow>` in PlaceholderAPI, `&eWaiting` in TAB), `%voicenation_manhunt_time%` (`00:00`), `%voicenation_manhunt_alive%` (`0v0`), and `%voicenation_manhunt_state%` (`Waiting`).
+PlaceholderAPI and TAB-Bridge expose `%voicenation_playtime%` and `%voicenation_playtime_seconds%` from the live network-playtime cache. Registration is retried one tick after startup and on the corresponding plugin-enable event. The placeholders include `%voicenation_manhunt_role_order%` (`1` runner, `2` hunter, `3` spectator, `4` waiting/lobby, `0` after leaving the server) and `%voicenation_manhunt_tab_prefix%` (role badge only while a match is active). Reconnect grace prevents the 5-second watchdog from treating a temporarily disconnected runner or hunter as a missing team; when that grace expires, the reconnect expiry handler ends the round normally. The four scoreboard placeholders retain their pre-match defaults: `%voicenation_manhunt_role%` (`<yellow>Waiting</yellow>` in PlaceholderAPI, `&eWaiting` in TAB), `%voicenation_manhunt_time%` (`00:00`), `%voicenation_manhunt_alive%` (`0v0`), and `%voicenation_manhunt_state%` (`Waiting`).
 
 Join, leave, and death announcements use the player's LuckPerms prefix and its last MiniMessage or legacy color; names fall back to gray when no prefix is available.
 

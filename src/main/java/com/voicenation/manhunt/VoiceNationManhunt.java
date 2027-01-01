@@ -248,6 +248,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
+        matchManager.markPlayerReturned(player.getUniqueId());
         matchManager.clearPlayerVisibility(player);
         event.joinMessage(RankMessageFormatter.joined(this, player));
         worldInitialization.whenComplete((world, failure) -> {
@@ -282,8 +283,12 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
+        matchManager.markPlayerDeparted(player.getUniqueId());
         if (tabHook == null) matchManager.clearPlayerVisibility(player);
-        else tabHook.clearPlayerVisibility(player);
+        else {
+            tabHook.resetRoleOrder(player);
+            tabHook.clearPlayerVisibility(player);
+        }
         event.quitMessage(RankMessageFormatter.left(this, player));
         synchronizePlaytime(player);
         if (Bukkit.getOnlinePlayers().size() <= 1) {
@@ -365,8 +370,12 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
                 || state == MatchManager.GameState.HEADSTART
                 || state == MatchManager.GameState.INGAME
                 || state == MatchManager.GameState.PAUSED)
-                && (!matchManager.hasOnlineRunner() || !matchManager.hasOnlineHunter())) {
-            matchManager.recoverToWaiting("The watchdog found an active match without online players on both teams.");
+                && ((!matchManager.hasOnlineRunner()
+                        && !matchManager.hasActiveReconnectGrace(MatchManager.Team.SPEEDRUNNER))
+                || (!matchManager.hasOnlineHunter()
+                        && !matchManager.hasActiveReconnectGrace(MatchManager.Team.HUNTER)))) {
+            matchManager.recoverToWaiting(
+                    "The watchdog found a missing team without an active reconnect grace period.");
             return;
         }
 

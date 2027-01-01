@@ -16,7 +16,7 @@ public final class TabHook implements AutoCloseable {
     private final JavaPlugin plugin;
     private final PlaytimeCache playtimeCache;
     private final LobbyQueueManager lobbyQueueManager;
-    private AutoCloseable registration;
+    private TabApiRegistration registration;
 
     public TabHook(JavaPlugin plugin, PlaytimeCache playtimeCache,
                    LobbyQueueManager lobbyQueueManager) {
@@ -59,6 +59,11 @@ public final class TabHook implements AutoCloseable {
         }
     }
 
+    public void resetRoleOrder(Player player) {
+        TabApiRegistration current = registration;
+        if (current != null) current.resetRoleOrder(player);
+    }
+
     private boolean isTabApiAvailable() {
         try {
             Class.forName(TAB_API_CLASS, false, TabHook.class.getClassLoader());
@@ -80,6 +85,7 @@ public final class TabHook implements AutoCloseable {
         private final JavaPlugin plugin;
         private final me.neznamy.tab.api.placeholder.PlaceholderManager manager;
         private final List<me.neznamy.tab.api.placeholder.PlayerPlaceholder> placeholders = new ArrayList<>();
+        private me.neznamy.tab.api.placeholder.PlayerPlaceholder roleOrderPlaceholder;
 
         private TabApiRegistration(JavaPlugin plugin,
                                    me.neznamy.tab.api.placeholder.PlaceholderManager manager) {
@@ -100,7 +106,7 @@ public final class TabHook implements AutoCloseable {
                         player -> Long.toString(playtimeCache.seconds(player.getUniqueId())));
                 registration.register("%voicenation_manhunt_role%",
                         player -> roleColor(lobbyQueueManager.rolePlaceholder(player.getUniqueId())));
-                registration.register("%voicenation_manhunt_role_order%",
+                registration.roleOrderPlaceholder = registration.register("%voicenation_manhunt_role_order%",
                         player -> lobbyQueueManager.roleOrderPlaceholder(player.getUniqueId()));
                 registration.register("%voicenation_manhunt_tab_prefix%",
                         player -> lobbyQueueManager.tabPrefixPlaceholder(player.getUniqueId()));
@@ -114,9 +120,25 @@ public final class TabHook implements AutoCloseable {
             }
         }
 
-        private void register(String identifier,
-                              Function<me.neznamy.tab.api.TabPlayer, String> value) {
-            placeholders.add(manager.registerPlayerPlaceholder(identifier, 1000, value));
+        private me.neznamy.tab.api.placeholder.PlayerPlaceholder register(
+                String identifier, Function<me.neznamy.tab.api.TabPlayer, String> value) {
+            me.neznamy.tab.api.placeholder.PlayerPlaceholder placeholder =
+                    manager.registerPlayerPlaceholder(identifier, 1000, value);
+            placeholders.add(placeholder);
+            return placeholder;
+        }
+
+        private void resetRoleOrder(Player player) {
+            if (roleOrderPlaceholder == null) return;
+            try {
+                me.neznamy.tab.api.TabAPI api = me.neznamy.tab.api.TabAPI.getInstance();
+                if (api == null) return;
+                me.neznamy.tab.api.TabPlayer tabPlayer = api.getPlayer(player.getUniqueId());
+                if (tabPlayer != null) roleOrderPlaceholder.updateValue(tabPlayer, "0");
+            } catch (RuntimeException | LinkageError failure) {
+                plugin.getLogger().log(Level.FINE,
+                        "Could not immediately reset the departing player's TAB role-order value.", failure);
+            }
         }
 
         private static String roleColor(String role) {
