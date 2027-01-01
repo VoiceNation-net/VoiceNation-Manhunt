@@ -29,6 +29,10 @@ lobby-countdown-seconds: 60
 
 reconnect-timeout-seconds: 60
 
+reconnect:
+  max-rejoins-per-match: 3
+  cooldown-seconds: 300
+
 podium-viewer-spawn:
   x: 0.5
   y: 64.0

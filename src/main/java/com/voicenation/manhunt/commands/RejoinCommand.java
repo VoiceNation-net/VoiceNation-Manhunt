@@ -24,7 +24,7 @@ public final class RejoinCommand implements CommandExecutor {
             sender.sendMessage(MINI_MESSAGE.deserialize(PREFIX + "<red>This command can only be used by a player.</red>"));
             return true;
         }
-        if (args.length != 0 || !matches.tryRejoin(player, true)) {
+        if (args.length != 0 || !matches.tryRejoin(player)) {
             player.sendMessage(MINI_MESSAGE.deserialize(
                     PREFIX + "<red>You do not have an active Manhunt session to rejoin.</red>"));
         }

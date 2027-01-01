@@ -1,4 +1,4 @@
-# VoiceNation-Manhunt 1.11.2
+# VoiceNation-Manhunt 1.11.3
 
 World-management and infrastructure plugin for Purpur, built with Java 25 and Gradle Kotlin DSL. It contains no match gameplay, queue, role-selection, or inventory-item logic.
 
@@ -55,7 +55,7 @@ The shared `vn_players` table is expected to exist. Startup ensures its legacy t
 
 ## Placeholders
 
-PlaceholderAPI and TAB-Bridge expose `%voicenation_playtime%` and `%voicenation_playtime_seconds%` from the live network-playtime cache. Registration is retried one tick after startup and on the corresponding plugin-enable event. The placeholders include `%voicenation_manhunt_role_order%` (`1` runner, `2` hunter, `3` spectator, `4` waiting/lobby, `0` after leaving the server) and `%voicenation_manhunt_tab_prefix%` (role badge only while a match is active). Reconnect grace prevents the 5-second watchdog from treating a temporarily disconnected runner or hunter as a missing team; when that grace expires, the reconnect expiry handler ends the round normally. The four scoreboard placeholders retain their pre-match defaults: `%voicenation_manhunt_role%` (`<yellow>Waiting</yellow>` in PlaceholderAPI, `&eWaiting` in TAB), `%voicenation_manhunt_time%` (`00:00`), `%voicenation_manhunt_alive%` (`0v0`), and `%voicenation_manhunt_state%` (`Waiting`).
+PlaceholderAPI and TAB-Bridge expose `%voicenation_playtime%` and `%voicenation_playtime_seconds%` from the live network-playtime cache. Registration is retried one tick after startup and on the corresponding plugin-enable event. The placeholders include `%voicenation_manhunt_role_order%` (`1` runner, `2` hunter, `3` spectator, `4` waiting/lobby, `0` after leaving the server) and `%voicenation_manhunt_tab_prefix%` (role badge only while a match is active). Reconnect grace is limited by `reconnect.max-rejoins-per-match` (default `3`) and `reconnect.cooldown-seconds` (default `300`); a player who exceeds either rule forfeits their active team slot immediately. Config upgrades merge these defaults into existing `config.yml` files. Reconnect grace prevents the 5-second watchdog from treating a temporarily disconnected runner or hunter as a missing team; when that grace expires, the reconnect expiry handler ends the round normally. The four scoreboard placeholders retain their pre-match defaults: `%voicenation_manhunt_role%` (`<yellow>Waiting</yellow>` in PlaceholderAPI, `&eWaiting` in TAB), `%voicenation_manhunt_time%` (`00:00`), `%voicenation_manhunt_alive%` (`0v0`), and `%voicenation_manhunt_state%` (`Waiting`).
 
 Join, leave, and death announcements use the player's LuckPerms prefix and its last MiniMessage or legacy color; names fall back to gray when no prefix is available.
 

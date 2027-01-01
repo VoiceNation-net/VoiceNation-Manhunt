@@ -62,6 +62,8 @@ public final class MatchManager {
     private final Map<UUID, Location> hunterSpawns = new HashMap<>();
     private final Map<UUID, ReconnectSnapshot> reconnectSessions = new HashMap<>();
     private final Map<UUID, BukkitTask> reconnectExpiryTasks = new HashMap<>();
+    private final Map<UUID, Integer> rejoinCounts = new HashMap<>();
+    private final Map<UUID, Long> lastRejoinTimestampMs = new HashMap<>();
     private final Map<UUID, Location> frozenLocations = new HashMap<>();
     private final Map<UUID, Location> podiumFrozenLocations = new HashMap<>();
     private final Set<UUID> livingRunners = ConcurrentHashMap.newKeySet();
@@ -115,6 +117,35 @@ public final class MatchManager {
         long now = System.currentTimeMillis();
         return reconnectSessions.values().stream()
                 .anyMatch(snapshot -> snapshot.team() == team && snapshot.expiresAt() > now);
+    }
+
+    private int maxRejoinsPerMatch() {
+        return Math.max(0, plugin.getConfig().getInt("reconnect.max-rejoins-per-match", 3));
+    }
+
+    private int reconnectCooldownSeconds() {
+        return Math.max(0, plugin.getConfig().getInt("reconnect.cooldown-seconds", 300));
+    }
+
+    private static String formatCooldown(int seconds) {
+        int minutes = seconds / 60;
+        int remainingSeconds = seconds % 60;
+        if (minutes > 0 && remainingSeconds == 0) return minutes + "m";
+        if (minutes == 0) return seconds + "s";
+        return minutes + "m " + remainingSeconds + "s";
+    }
+
+    private static String formatCooldownLabel(int seconds) {
+        int minutes = seconds / 60;
+        int remainingSeconds = seconds % 60;
+        if (minutes > 0 && remainingSeconds == 0) {
+            return minutes + "-minute" + (minutes == 1 ? "" : "s");
+        }
+        if (minutes == 0) {
+            return seconds + "-second" + (seconds == 1 ? "" : "s");
+        }
+        return minutes + "-minute" + (minutes == 1 ? "" : "s")
+                + " " + remainingSeconds + "-second" + (remainingSeconds == 1 ? "" : "s");
     }
 
     public void markPlayerDeparted(UUID playerId) {
@@ -298,7 +329,7 @@ public final class MatchManager {
         return location == null ? null : location.clone();
     }
 
-    public boolean tryRejoin(Player player, boolean notify) {
+    public boolean tryRejoin(Player player) {
         requireMainThread();
         UUID playerId = player.getUniqueId();
         ReconnectSnapshot snapshot = reconnectSessions.get(playerId);
@@ -318,11 +349,18 @@ public final class MatchManager {
         restoreSnapshot(player, snapshot);
         reconnectSessions.remove(playerId);
         markPlayerReturned(playerId);
+        int rejoinCount = rejoinCounts.merge(playerId, 1, Integer::sum);
+        lastRejoinTimestampMs.put(playerId, System.currentTimeMillis());
         BukkitTask expiry = reconnectExpiryTasks.remove(playerId);
         if (expiry != null) expiry.cancel();
         playerNames.put(playerId, player.getName());
         if (gameState == GameState.PAUSED) frozenLocations.put(playerId, player.getLocation().clone());
-        if (notify) player.sendMessage(MINI_MESSAGE.deserialize(PREFIX + "<green>You rejoined the active Manhunt match.</green>"));
+        int maxRejoins = maxRejoinsPerMatch();
+        int cooldownSeconds = reconnectCooldownSeconds();
+        player.sendMessage(MINI_MESSAGE.deserialize(PREFIX
+                + "<yellow>Reconnected! Remaining rejoins in this match: <white>"
+                + Math.max(0, maxRejoins - rejoinCount) + "/" + maxRejoins
+                + "</white> (next rejoin available in " + formatCooldown(cooldownSeconds) + ").</yellow>"));
         if (gameState == GameState.PAUSED
                 && onlinePlayers(livingRunners).size() > 0 && onlinePlayers(livingHunters).size() > 0) {
             resumeMatch();
@@ -501,9 +539,25 @@ public final class MatchManager {
         if (gameState != GameState.WAITING_FOR_RUNNER && gameState != GameState.HEADSTART
                 && gameState != GameState.INGAME && gameState != GameState.PAUSED) return;
         if (!hasPlayer(playerId)) return;
-        worldManager.markPlayersForReset(List.of(playerId));
         if (!isLivingParticipant(playerId)) return;
         Team team = teams.get(playerId);
+        long now = System.currentTimeMillis();
+        int maxRejoins = maxRejoinsPerMatch();
+        int cooldownSeconds = reconnectCooldownSeconds();
+        long cooldownMillis = TimeUnit.SECONDS.toMillis(cooldownSeconds);
+        long lastRejoin = lastRejoinTimestampMs.getOrDefault(playerId, 0L);
+        boolean limitReached = rejoinCounts.getOrDefault(playerId, 0) >= maxRejoins;
+        boolean cooldownActive = lastRejoin > 0 && now - lastRejoin < cooldownMillis;
+        if (limitReached || cooldownActive) {
+            String reason = limitReached && cooldownActive
+                    ? "rejoin limit of " + maxRejoins + " reached and cooldown active"
+                    : limitReached ? "rejoin limit of " + maxRejoins + " reached"
+                    : formatCooldownLabel(cooldownSeconds) + " cooldown active";
+            forfeitPlayer(playerId, player, true, PREFIX
+                    + "<red>You cannot rejoin this match (" + reason + ").</red>");
+            return;
+        }
+        worldManager.markPlayersForReset(List.of(playerId));
         int timeoutSeconds = Math.max(1, plugin.getConfig().getInt("reconnect-timeout-seconds", 60));
         long expiresAt = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(timeoutSeconds);
         reconnectSessions.put(playerId, captureSnapshot(player, team, expiresAt));
@@ -514,6 +568,48 @@ public final class MatchManager {
                 || team == Team.HUNTER && onlineCount(livingHunters, playerId) == 0) {
             pauseMatch(player, timeoutSeconds);
         }
+    }
+
+    public boolean forfeitPlayer(Player player, boolean clearProxySession) {
+        return forfeitPlayer(player.getUniqueId(), player, clearProxySession,
+                PREFIX + "<red>You left this Manhunt match and cannot rejoin it.</red>");
+    }
+
+    public boolean forfeitPlayer(UUID playerId, boolean clearProxySession) {
+        return forfeitPlayer(playerId, Bukkit.getPlayer(playerId), clearProxySession, null);
+    }
+
+    private boolean forfeitPlayer(UUID playerId, Player player, boolean clearProxySession, String message) {
+        requireMainThread();
+        if ((gameState != GameState.WAITING_FOR_RUNNER && gameState != GameState.HEADSTART
+                && gameState != GameState.INGAME && gameState != GameState.PAUSED)
+                || !isLivingParticipant(playerId)) return false;
+
+        Team team = teams.remove(playerId);
+        if (team == Team.SPEEDRUNNER) livingRunners.remove(playerId);
+        else if (team == Team.HUNTER) livingHunters.remove(playerId);
+        else return false;
+
+        tabDepartedPlayers.add(playerId);
+        frozenLocations.remove(playerId);
+        reconnectSessions.remove(playerId);
+        BukkitTask expiry = reconnectExpiryTasks.remove(playerId);
+        if (expiry != null) expiry.cancel();
+        worldManager.markPlayersForReset(List.of(playerId));
+        if (message != null && player != null && player.isOnline()) {
+            player.sendMessage(MINI_MESSAGE.deserialize(message));
+        }
+        if (clearProxySession) plugin.clearProxyReconnectSession(playerId);
+
+        if (livingRunners.isEmpty()) {
+            endMatch(Team.HUNTER);
+        } else if (livingHunters.isEmpty()) {
+            endMatch(Team.SPEEDRUNNER);
+        } else if (gameState == GameState.PAUSED
+                && onlineCount(livingRunners, null) > 0 && onlineCount(livingHunters, null) > 0) {
+            resumeMatch();
+        }
+        return true;
     }
 
     public void clearPlayerVisibility(Player player) {
@@ -971,7 +1067,9 @@ public final class MatchManager {
         ReconnectSnapshot snapshot = reconnectSessions.remove(playerId);
         BukkitTask task = reconnectExpiryTasks.remove(playerId);
         if (task != null) task.cancel();
-        if (snapshot == null || gameState == GameState.ENDING) return;
+        if (snapshot == null) return;
+        plugin.clearProxyReconnectSession(playerId);
+        if (gameState == GameState.ENDING) return;
         if (snapshot.team() == Team.SPEEDRUNNER) {
             livingRunners.remove(playerId);
             trackerCompassManager.runnerEliminated(playerId);
@@ -1030,6 +1128,8 @@ public final class MatchManager {
         cancelReconnectSessions();
         teams.clear();
         playerNames.clear();
+        rejoinCounts.clear();
+        lastRejoinTimestampMs.clear();
         tabDepartedPlayers.clear();
         runnerSpawns.clear();
         hunterSpawns.clear();

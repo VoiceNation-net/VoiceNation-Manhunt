@@ -102,6 +102,14 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
             getConfig().set("reconnect-timeout-seconds", 60);
             migratedConfig = true;
         }
+        if (!getConfig().contains("reconnect.max-rejoins-per-match", true)) {
+            getConfig().set("reconnect.max-rejoins-per-match", 3);
+            migratedConfig = true;
+        }
+        if (!getConfig().contains("reconnect.cooldown-seconds", true)) {
+            getConfig().set("reconnect.cooldown-seconds", 300);
+            migratedConfig = true;
+        }
         if (migratedConfig) {
             saveConfig();
         }
@@ -256,7 +264,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
             Bukkit.getScheduler().runTask(this, () -> {
                 if (!player.isOnline()) return;
                 worldManager.resetPendingPlayerProgress(player);
-                if (matchManager.tryRejoin(player, false)) {
+                if (matchManager.tryRejoin(player)) {
                     protectionListener.finishPlayerJoin(player);
                     lobbyGuiListener.clearPendingJoin(player);
                     return;
@@ -412,7 +420,20 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
             getLogger().warning("Cannot connect players to the hub: hub-server is blank.");
             return;
         }
+        matchManager.forfeitPlayer(player, true);
         sendConnect(player, hub);
+    }
+
+    public void clearProxyReconnectSession(UUID playerId) {
+        Player target = Bukkit.getPlayer(playerId);
+        if (target != null && sendCore(target, "MANHUNT_REJOIN_FORFEIT", playerId.toString())) return;
+        for (Player carrier : Bukkit.getOnlinePlayers()) {
+            if (!carrier.equals(target)
+                    && sendCore(carrier, "MANHUNT_REJOIN_FORFEIT", playerId.toString())) return;
+        }
+        if (!Bukkit.getOnlinePlayers().isEmpty()) {
+            getLogger().warning("Could not clear the proxy reconnect session for " + playerId + ".");
+        }
     }
 
     public GuiTitleBuilder guiTitleBuilder() {
@@ -458,6 +479,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
                     lobbyQueueManager.handlePartyDataResponse(values);
                     lobbyGuiListener.refreshOnlineHotbars();
                 });
+                case "MANHUNT_FORFEIT" -> handleManhuntForfeit(carrier, values);
                 default -> { }
             }
         } catch (IOException exception) {
@@ -470,6 +492,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
             getLogger().warning("Core sent PLAYTIME_REQUEST with an invalid field count.");
             return;
         }
+
         UUID requestId;
         UUID playerId;
         try {
@@ -486,6 +509,32 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         }
         sendCore(player, "PLAYTIME_RESPONSE", requestId.toString(), playerId.toString(),
                 Long.toString(playtimeSeconds(player)));
+    }
+
+    private void handleManhuntForfeit(Player carrier, List<String> values) {
+        if (values.size() != 2 || values.get(1).isBlank()) {
+            getLogger().warning("Core sent MANHUNT_FORFEIT with an invalid payload.");
+            return;
+        }
+        UUID playerId;
+        try {
+            playerId = UUID.fromString(values.get(0));
+        } catch (IllegalArgumentException exception) {
+            getLogger().warning("Core sent MANHUNT_FORFEIT with an invalid player UUID.");
+            return;
+        }
+        if (!playerId.equals(carrier.getUniqueId())) {
+            getLogger().warning("Core sent MANHUNT_FORFEIT for a player other than its carrier.");
+            return;
+        }
+        Runnable forfeit = () -> {
+            if (!isEnabled()) return;
+            Player player = Bukkit.getPlayer(playerId);
+            if (player == null) matchManager.forfeitPlayer(playerId, false);
+            else matchManager.forfeitPlayer(player, false);
+        };
+        if (Bukkit.isPrimaryThread()) forfeit.run();
+        else Bukkit.getScheduler().runTask(this, forfeit);
     }
 
     private boolean sendCore(Player player, String action, String... values) {
