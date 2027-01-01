@@ -43,7 +43,7 @@ public final class GuiTitleBuilder {
             return fallback;
         }
 
-        String glyph = menu.getString("glyph", "");
+        String glyph = decodeUnicodeEscapes(menu.getString("glyph", ""));
         if (glyph.isEmpty()) return fallback;
         String color = menu.getString("title-color", "#FFFFFF");
         if (!"#FFFFFF".equalsIgnoreCase(color) && INVALID_COLOR_WARNINGS.add(menuId)) {
@@ -52,9 +52,9 @@ public final class GuiTitleBuilder {
         }
 
         Key font = fontKey(menu.getString("font", "voicenation:gui"), menuId);
-        String prefix = menu.getString("negative-space-prefix", DEFAULT_PREFIX);
-        Component title = Component.text(prefix + glyph, NamedTextColor.WHITE).font(font);
-        String overlay = menu.getString("overlay-title", "");
+        String prefix = decodeUnicodeEscapes(menu.getString("negative-space-prefix", DEFAULT_PREFIX));
+        Component title = Component.text(prefix + glyph).font(font).color(NamedTextColor.WHITE);
+        String overlay = decodeUnicodeEscapes(menu.getString("overlay-title", ""));
         if (!overlay.isEmpty()) {
             title = title.append(Component.text(overlay, NamedTextColor.WHITE));
         }
@@ -81,5 +81,31 @@ public final class GuiTitleBuilder {
             plugin.getLogger().warning("Invalid GUI font for '" + menuId + "'; using voicenation:gui.");
             return DEFAULT_FONT;
         }
+    }
+
+    private String decodeUnicodeEscapes(String value) {
+        StringBuilder decoded = new StringBuilder(value.length());
+        for (int index = 0; index < value.length(); index++) {
+            if (value.charAt(index) == '\\' && index + 5 < value.length()
+                    && value.charAt(index + 1) == 'u') {
+                int codeUnit = 0;
+                boolean valid = true;
+                for (int digitIndex = index + 2; digitIndex <= index + 5; digitIndex++) {
+                    int digit = Character.digit(value.charAt(digitIndex), 16);
+                    if (digit < 0) {
+                        valid = false;
+                        break;
+                    }
+                    codeUnit = (codeUnit << 4) | digit;
+                }
+                if (valid) {
+                    decoded.append((char) codeUnit);
+                    index += 5;
+                    continue;
+                }
+            }
+            decoded.append(value.charAt(index));
+        }
+        return decoded.toString();
     }
 }
