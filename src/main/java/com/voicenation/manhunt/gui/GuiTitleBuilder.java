@@ -37,6 +37,10 @@ public final class GuiTitleBuilder {
         INVALID_COLOR_WARNINGS.clear();
     }
 
+    public boolean isEnabled(String menuId) {
+        return textures.getBoolean(menuId + ".enabled", false);
+    }
+
     public Component build(Player player, String menuId, String fallbackMiniMessage) {
         Component fallback = MINI_MESSAGE.deserialize(fallbackMiniMessage);
         ConfigurationSection menu = textures.getConfigurationSection(menuId);
@@ -71,17 +75,8 @@ public final class GuiTitleBuilder {
 
         ItemMeta meta = item.getItemMeta();
         if (meta == null) return;
+        if (customModelData == TRANSPARENT_SLOT_MODEL_DATA && item.getType() == Material.PAPER) return;
         meta.setCustomModelData(customModelData);
-        item.setItemMeta(meta);
-    }
-
-    public void hideFillerIfEnabled(ItemStack item, String menuId) {
-        if (item == null || !textures.getBoolean(menuId + ".enabled", false)) return;
-        item.setType(Material.PAPER);
-        ItemMeta meta = item.getItemMeta();
-        if (meta == null) return;
-        meta.displayName(Component.empty());
-        meta.setCustomModelData(TRANSPARENT_SLOT_MODEL_DATA);
         item.setItemMeta(meta);
     }
 

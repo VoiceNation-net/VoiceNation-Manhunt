@@ -424,14 +424,15 @@ public final class MatchListener implements Listener {
                 plugin.guiTitleBuilder().build(spectator, "main-menu",
                         "<aqua>Teleport to a living player</aqua>"));
         holder.inventory = inventory;
-        ItemStack filler = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
-        ItemMeta fillerMeta = filler.getItemMeta();
-        fillerMeta.displayName(MINI_MESSAGE.deserialize("")
-                .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE));
-        filler.setItemMeta(fillerMeta);
-        plugin.guiTitleBuilder().applyCustomModelData(filler, "main-menu", "filler");
-        plugin.guiTitleBuilder().hideFillerIfEnabled(filler, "main-menu");
-        for (int slot = 0; slot < inventory.getSize(); slot++) inventory.setItem(slot, filler);
+        if (!plugin.guiTitleBuilder().isEnabled("main-menu")) {
+            ItemStack filler = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
+            ItemMeta fillerMeta = filler.getItemMeta();
+            fillerMeta.displayName(MINI_MESSAGE.deserialize("")
+                    .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE));
+            filler.setItemMeta(fillerMeta);
+            plugin.guiTitleBuilder().applyCustomModelData(filler, "main-menu", "filler");
+            for (int slot = 0; slot < inventory.getSize(); slot++) inventory.setItem(slot, filler);
+        }
 
         int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25,
                 28, 29, 30, 31, 32, 33, 34, 37, 38, 39, 40, 41, 42, 43,

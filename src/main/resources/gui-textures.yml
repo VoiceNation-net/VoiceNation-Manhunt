@@ -14,7 +14,9 @@
 # for a specific button/filler by its item key:
 #   items:
 #     slot-11:
-#       custom-model-data: 1001
+#       custom-model-data: 1000
+# Custom Model Data 1001 is reserved for transparent paper and is never applied to
+# Paper buttons by the GUI helper.
 # A value of 0 disables the override. Current item keys are documented in the
 # VoiceNation Custom GUI Texturepack guide; unknown keys have no effect.
 
