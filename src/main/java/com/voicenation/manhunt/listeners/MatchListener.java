@@ -421,13 +421,15 @@ public final class MatchListener implements Listener {
         if (!matchManager.isSpectator(spectator.getUniqueId())) return;
         SpectatorMenuHolder holder = new SpectatorMenuHolder();
         Inventory inventory = Bukkit.createInventory(holder, 54,
-                MINI_MESSAGE.deserialize("<aqua>Teleport to a living player</aqua>"));
+                plugin.guiTitleBuilder().build(spectator, "main-menu",
+                        "<aqua>Teleport to a living player</aqua>"));
         holder.inventory = inventory;
         ItemStack filler = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
         ItemMeta fillerMeta = filler.getItemMeta();
         fillerMeta.displayName(MINI_MESSAGE.deserialize("")
                 .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE));
         filler.setItemMeta(fillerMeta);
+        plugin.guiTitleBuilder().applyCustomModelData(filler, "main-menu", "filler");
         for (int slot = 0; slot < inventory.getSize(); slot++) inventory.setItem(slot, filler);
 
         int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25,
@@ -446,6 +448,7 @@ public final class MatchListener implements Listener {
             meta.getPersistentDataContainer().set(
                     spectatorTargetKey, PersistentDataType.STRING, target.getUniqueId().toString());
             head.setItemMeta(meta);
+            plugin.guiTitleBuilder().applyCustomModelData(head, "main-menu", "slot-" + slots[index]);
             inventory.setItem(slots[index], head);
         }
         spectator.openInventory(inventory);

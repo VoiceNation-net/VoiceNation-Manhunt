@@ -7,6 +7,7 @@ import com.voicenation.manhunt.commands.RejoinCommand;
 import com.voicenation.manhunt.commands.WorldCommand;
 import com.voicenation.manhunt.database.DatabaseManager;
 import com.voicenation.manhunt.expansions.ManhuntExpansion;
+import com.voicenation.manhunt.gui.GuiTitleBuilder;
 import com.voicenation.manhunt.integrations.PlaytimeCache;
 import com.voicenation.manhunt.integrations.TabHook;
 import com.voicenation.manhunt.listeners.LobbyGuiListener;
@@ -59,6 +60,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     private WorldManager worldManager;
     private LobbyQueueManager lobbyQueueManager;
     private MatchManager matchManager;
+    private GuiTitleBuilder guiTitleBuilder;
     private WaitingLobbyProtectionListener protectionListener;
     private LobbyGuiListener lobbyGuiListener;
     private ManhuntExpansion expansion;
@@ -86,6 +88,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        saveResource("gui-textures.yml", false);
         boolean migratedConfig = false;
         if (getConfig().getInt("max-players", 16) == 8) {
             getConfig().set("max-players", 16);
@@ -106,6 +109,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         lobbyQueueManager = new LobbyQueueManager(this);
         database = new DatabaseManager(this);
         matchManager = new MatchManager(this, worldManager, database, lobbyQueueManager);
+        guiTitleBuilder = new GuiTitleBuilder(this);
         matchManager.setStateChangeListener(this::publishMatchState);
         lobbyQueueManager.attachMatchManager(matchManager);
         lobbyGuiListener = new LobbyGuiListener(this, lobbyQueueManager);
@@ -244,6 +248,7 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
+        matchManager.clearPlayerVisibility(player);
         event.joinMessage(RankMessageFormatter.joined(this, player));
         worldInitialization.whenComplete((world, failure) -> {
             if (failure != null || !isEnabled()) return;
@@ -277,6 +282,8 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
+        if (tabHook == null) matchManager.clearPlayerVisibility(player);
+        else tabHook.clearPlayerVisibility(player);
         event.quitMessage(RankMessageFormatter.left(this, player));
         synchronizePlaytime(player);
         if (Bukkit.getOnlinePlayers().size() <= 1) {
@@ -397,6 +404,10 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
             return;
         }
         sendConnect(player, hub);
+    }
+
+    public GuiTitleBuilder guiTitleBuilder() {
+        return Objects.requireNonNull(guiTitleBuilder, "GUI title builder has not initialized.");
     }
 
     private void sendConnect(Player player, String serverName) {

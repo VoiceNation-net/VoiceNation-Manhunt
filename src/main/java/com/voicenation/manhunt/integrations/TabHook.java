@@ -1,7 +1,9 @@
 package com.voicenation.manhunt.integrations;
 
-import org.bukkit.plugin.java.JavaPlugin;
 import com.voicenation.manhunt.managers.LobbyQueueManager;
+import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
+import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -48,6 +50,12 @@ public final class TabHook implements AutoCloseable {
             current.close();
         } catch (Exception | LinkageError failure) {
             plugin.getLogger().log(Level.WARNING, "Could not unregister Manhunt TAB placeholders.", failure);
+        }
+    }
+
+    public void clearPlayerVisibility(Player leavingPlayer) {
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            if (!viewer.equals(leavingPlayer)) viewer.showPlayer(plugin, leavingPlayer);
         }
     }
 

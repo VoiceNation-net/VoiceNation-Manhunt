@@ -283,6 +283,7 @@ public final class LobbyGuiListener implements Listener {
         ItemMeta meta = item.getItemMeta();
         meta.getPersistentDataContainer().set(hotbarItemKey, PersistentDataType.STRING, action);
         item.setItemMeta(meta);
+        plugin.guiTitleBuilder().applyCustomModelData(item, "main-menu", "hotbar-" + action);
         return item;
     }
 
@@ -301,7 +302,7 @@ public final class LobbyGuiListener implements Listener {
         queueManager.requestPartyData(player);
         LobbyMenuHolder holder = new LobbyMenuHolder(MenuType.ROLES, null);
         Inventory inventory = Bukkit.createInventory(holder, 27,
-                MINI_MESSAGE.deserialize("<light_purple>Role selection"));
+                plugin.guiTitleBuilder().build(player, "role-select", "<light_purple>Role selection"));
         holder.inventory = inventory;
         fillMenu(inventory);
         setMenuItem(inventory, 11, Material.DIAMOND_BOOTS, "<green>Speedrunner</green>",
@@ -322,7 +323,8 @@ public final class LobbyGuiListener implements Listener {
         MenuType menuType = partyRound ? MenuType.PARTY_SETTINGS : MenuType.PUBLIC_SETTINGS;
         LobbyMenuHolder holder = new LobbyMenuHolder(menuType, null);
         Inventory inventory = Bukkit.createInventory(holder, 27,
-                MINI_MESSAGE.deserialize(partyRound ? "<green>Party controls" : "<aqua>Match settings voting"));
+                plugin.guiTitleBuilder().build(player, "game-settings",
+                        partyRound ? "<green>Party controls" : "<aqua>Match settings voting"));
         holder.inventory = inventory;
         fillMenu(inventory);
         updateSettingsOverview(inventory, partyRound, player.getUniqueId());
@@ -372,7 +374,8 @@ public final class LobbyGuiListener implements Listener {
         if (partyRound ? !queueManager.canOpenSettings(player) : !queueManager.canVoteSettings(player)) return;
         LobbyMenuHolder holder = new LobbyMenuHolder(MenuType.CATEGORY_OPTIONS, category);
         Inventory inventory = Bukkit.createInventory(holder, 27,
-                MINI_MESSAGE.deserialize(category.title + (partyRound ? " settings" : " voting")));
+                plugin.guiTitleBuilder().build(player, "game-settings",
+                        category.title + (partyRound ? " settings" : " voting")));
         holder.inventory = inventory;
         fillMenu(inventory);
         List<?> options = category.options(queueManager);
@@ -495,11 +498,20 @@ public final class LobbyGuiListener implements Listener {
 
     private void fillMenu(Inventory inventory) {
         ItemStack filler = createItem(Material.GRAY_STAINED_GLASS_PANE, "", List.of());
+        String menuId = guiMenuId(inventory);
+        plugin.guiTitleBuilder().applyCustomModelData(filler, menuId, "filler");
         for (int slot = 0; slot < inventory.getSize(); slot++) inventory.setItem(slot, filler);
     }
 
     private void setMenuItem(Inventory inventory, int slot, Material material, String name, List<String> lore) {
-        inventory.setItem(slot, createItem(material, name, lore));
+        ItemStack item = createItem(material, name, lore);
+        plugin.guiTitleBuilder().applyCustomModelData(item, guiMenuId(inventory), "slot-" + slot);
+        inventory.setItem(slot, item);
+    }
+
+    private String guiMenuId(Inventory inventory) {
+        LobbyMenuHolder holder = (LobbyMenuHolder) inventory.getHolder();
+        return holder.menuType == MenuType.ROLES ? "role-select" : "game-settings";
     }
 
     private String hotbarAction(ItemStack item) {

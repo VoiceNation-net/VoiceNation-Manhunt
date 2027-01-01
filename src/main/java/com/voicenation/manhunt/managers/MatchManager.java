@@ -498,6 +498,13 @@ public final class MatchManager {
         }
     }
 
+    public void clearPlayerVisibility(Player player) {
+        requireMainThread();
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            if (!viewer.equals(player)) viewer.showPlayer(plugin, player);
+        }
+    }
+
     public void dragonKilled(EnderDragon dragon) {
         if (dragon.getType() == EntityType.ENDER_DRAGON
                 && dragon.getWorld().equals(worldManager.getCurrentEndWorld())
