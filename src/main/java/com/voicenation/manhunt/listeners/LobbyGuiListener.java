@@ -356,7 +356,7 @@ public final class LobbyGuiListener implements Listener {
         List<String> lore = new ArrayList<>();
         lore.add("<gray>Current: <white>" + selected);
         if (!partyRound) lore.add("<gray>Your vote: <white>" + (playerVote == null ? "Not set" : playerVote));
-        lore.add("<yellow>Click to switch.");
+        lore.add("<yellow>Click to choose an option.");
         lore.add("<gray>" + description);
         return lore;
     }
@@ -374,8 +374,8 @@ public final class LobbyGuiListener implements Listener {
         if (partyRound ? !queueManager.canOpenSettings(player) : !queueManager.canVoteSettings(player)) return;
         LobbyMenuHolder holder = new LobbyMenuHolder(MenuType.CATEGORY_OPTIONS, category);
         Inventory inventory = Bukkit.createInventory(holder, 27,
-                plugin.guiTitleBuilder().build(player, "game-settings",
-                        category.title + (partyRound ? " settings" : " voting")));
+                plugin.guiTitleBuilder().build(player, category.menuId,
+                        "<aqua>" + category.title + (partyRound ? " settings" : " voting") + "</aqua>"));
         holder.inventory = inventory;
         fillMenu(inventory);
         List<?> options = category.options(queueManager);
@@ -397,9 +397,7 @@ public final class LobbyGuiListener implements Listener {
             setMenuItem(inventory, optionSlots[index], category.icon, "<aqua>"
                     + category.label(option) + "</aqua>", lore);
         }
-        if (options.size() > 2) {
-            setMenuItem(inventory, 18, Material.ARROW, "<red>← Back to settings</red>", List.of());
-        }
+        setMenuItem(inventory, 18, Material.ARROW, "<red>Back to settings</red>", List.of());
         player.openInventory(inventory);
     }
 
@@ -434,13 +432,6 @@ public final class LobbyGuiListener implements Listener {
             case 16 -> SettingCategory.PORTAL_TRACKING;
             default -> null;
         };
-        if (category == SettingCategory.DEATH_MODE || category == SettingCategory.PORTAL_TRACKING) {
-            if (toggleBinarySetting(player, category)) {
-                player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.0f);
-                updateSettingsOverview(inventory, menuType == MenuType.PARTY_SETTINGS, player.getUniqueId());
-            }
-            return;
-        }
         if (category != null) openCategoryOptions(player, category);
     }
 
@@ -463,26 +454,6 @@ public final class LobbyGuiListener implements Listener {
         if (index < 0 || index >= options.size() || !category.apply(queueManager, player, options.get(index))) return;
         player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.0f);
         openCategoryOptions(player, category);
-    }
-
-    private boolean toggleBinarySetting(Player player, SettingCategory category) {
-        return switch (category) {
-            case DEATH_MODE -> {
-                MatchSettings.RunnerDeathMode selected = queueManager.runnerDeathVoteFor(player.getUniqueId());
-                if (selected == null) selected = queueManager.runnerDeathVoteSummary().option();
-                MatchSettings.RunnerDeathMode next = selected == MatchSettings.RunnerDeathMode.SPECTATOR
-                        ? MatchSettings.RunnerDeathMode.BECOME_HUNTER : MatchSettings.RunnerDeathMode.SPECTATOR;
-                yield queueManager.setRunnerDeathMode(player, next);
-            }
-            case PORTAL_TRACKING -> {
-                MatchSettings.PortalTrackingMode selected = queueManager.portalTrackingVoteFor(player.getUniqueId());
-                if (selected == null) selected = queueManager.portalTrackingVoteSummary().option();
-                MatchSettings.PortalTrackingMode next = selected == MatchSettings.PortalTrackingMode.DISABLED
-                        ? MatchSettings.PortalTrackingMode.ENABLED : MatchSettings.PortalTrackingMode.DISABLED;
-                yield queueManager.setPortalTrackingMode(player, next);
-            }
-            default -> false;
-        };
     }
 
     private int[] centeredOptionSlots(int count) {
@@ -514,7 +485,11 @@ public final class LobbyGuiListener implements Listener {
 
     private String guiMenuId(Inventory inventory) {
         LobbyMenuHolder holder = (LobbyMenuHolder) inventory.getHolder();
-        return holder.menuType == MenuType.ROLES ? "role-select" : "game-settings";
+        return switch (holder.menuType) {
+            case ROLES -> "role-select";
+            case CATEGORY_OPTIONS -> holder.category.menuId;
+            case PARTY_SETTINGS, PUBLIC_SETTINGS -> "game-settings";
+        };
     }
 
     private String hotbarAction(ItemStack item) {
@@ -538,17 +513,19 @@ public final class LobbyGuiListener implements Listener {
     private enum MenuType { ROLES, PARTY_SETTINGS, PUBLIC_SETTINGS, CATEGORY_OPTIONS }
 
     private enum SettingCategory {
-        RATIO("Team ratio", Material.COMPASS),
-        HEADSTART("Headstart duration", Material.CLOCK),
-        DEATH_MODE("On runner death", Material.TOTEM_OF_UNDYING),
-        PORTAL_TRACKING("Portal tracking", Material.ENDER_EYE);
+        RATIO("Team ratio", Material.COMPASS, "settings-compass"),
+        HEADSTART("Headstart duration", Material.CLOCK, "settings-time"),
+        DEATH_MODE("On runner death", Material.TOTEM_OF_UNDYING, "settings-lives"),
+        PORTAL_TRACKING("Portal tracking", Material.ENDER_EYE, "settings-portal");
 
         private final String title;
         private final Material icon;
+        private final String menuId;
 
-        SettingCategory(String title, Material icon) {
+        SettingCategory(String title, Material icon, String menuId) {
             this.title = title;
             this.icon = icon;
+            this.menuId = menuId;
         }
 
         private List<?> options(LobbyQueueManager manager) {

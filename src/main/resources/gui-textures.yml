@@ -12,7 +12,7 @@
 # Optional custom item models are set by item key and are only applied while the
 # menu is enabled.
 
-config-version: 2
+config-version: 3
 
 main-menu:
   enabled: true
@@ -38,11 +38,11 @@ role-select:
   overlay-title: ""
   items:
     slot-11:
-      item-model: "voicenation:icon_runner"
+      item-model: "voicenation:icon_role_runner"
     slot-13:
       item-model: "voicenation:icon_random"
     slot-15:
-      item-model: "voicenation:icon_hunter"
+      item-model: "voicenation:icon_role_hunter"
 
 game-settings:
   enabled: true
@@ -52,9 +52,67 @@ game-settings:
   title-color: "#FFFFFF"
   overlay-title: ""
   items:
-    default:
-      item-model: "voicenation:icon_settings"
+    slot-10:
+      item-model: "voicenation:icon_settings_compass"
+    slot-12:
+      item-model: "voicenation:icon_settings_time"
+    slot-14:
+      item-model: "voicenation:icon_settings_lives"
+    slot-16:
+      item-model: "voicenation:icon_settings_dragon"
     slot-18:
       item-model: "voicenation:icon_back"
     slot-22:
       item-model: "voicenation:icon_auto_start"
+
+settings-compass:
+  enabled: true
+  font: "voicenation:gui"
+  negative-space-prefix: "\uF808"
+  glyph: "\uE028"
+  title-color: "#FFFFFF"
+  overlay-title: ""
+  items:
+    default:
+      item-model: "voicenation:icon_map_vote"
+    slot-18:
+      item-model: "voicenation:icon_back"
+
+settings-time:
+  enabled: true
+  font: "voicenation:gui"
+  negative-space-prefix: "\uF808"
+  glyph: "\uE029"
+  title-color: "#FFFFFF"
+  overlay-title: ""
+  items:
+    default:
+      item-model: "voicenation:icon_settings_time"
+    slot-18:
+      item-model: "voicenation:icon_back"
+
+settings-lives:
+  enabled: true
+  font: "voicenation:gui"
+  negative-space-prefix: "\uF808"
+  glyph: "\uE02A"
+  title-color: "#FFFFFF"
+  overlay-title: ""
+  items:
+    default:
+      item-model: "voicenation:icon_settings_lives"
+    slot-18:
+      item-model: "voicenation:icon_back"
+
+settings-portal:
+  enabled: true
+  font: "voicenation:gui"
+  negative-space-prefix: "\uF808"
+  glyph: "\uE02B"
+  title-color: "#FFFFFF"
+  overlay-title: ""
+  items:
+    default:
+      item-model: "voicenation:icon_settings_dragon"
+    slot-18:
+      item-model: "voicenation:icon_back"

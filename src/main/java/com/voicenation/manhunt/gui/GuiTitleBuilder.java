@@ -25,6 +25,64 @@ public final class GuiTitleBuilder {
     private static final String DEFAULT_PREFIX = "\uF808";
     private static final Set<String> INVALID_COLOR_WARNINGS = ConcurrentHashMap.newKeySet();
     private static final Set<String> INVALID_ITEM_MODEL_WARNINGS = ConcurrentHashMap.newKeySet();
+    private static final String[] SETTINGS_SUBMENU_DEFAULTS = {
+            """
+                    settings-compass:
+                      enabled: true
+                      font: "voicenation:gui"
+                      negative-space-prefix: "\\uF808"
+                      glyph: "\\uE028"
+                      title-color: "#FFFFFF"
+                      overlay-title: ""
+                      items:
+                        default:
+                          item-model: "voicenation:icon_map_vote"
+                        slot-18:
+                          item-model: "voicenation:icon_back"
+                    """,
+            """
+                    settings-time:
+                      enabled: true
+                      font: "voicenation:gui"
+                      negative-space-prefix: "\\uF808"
+                      glyph: "\\uE029"
+                      title-color: "#FFFFFF"
+                      overlay-title: ""
+                      items:
+                        default:
+                          item-model: "voicenation:icon_settings_time"
+                        slot-18:
+                          item-model: "voicenation:icon_back"
+                    """,
+            """
+                    settings-lives:
+                      enabled: true
+                      font: "voicenation:gui"
+                      negative-space-prefix: "\\uF808"
+                      glyph: "\\uE02A"
+                      title-color: "#FFFFFF"
+                      overlay-title: ""
+                      items:
+                        default:
+                          item-model: "voicenation:icon_settings_lives"
+                        slot-18:
+                          item-model: "voicenation:icon_back"
+                    """,
+            """
+                    settings-portal:
+                      enabled: true
+                      font: "voicenation:gui"
+                      negative-space-prefix: "\\uF808"
+                      glyph: "\\uE02B"
+                      title-color: "#FFFFFF"
+                      overlay-title: ""
+                      items:
+                        default:
+                          item-model: "voicenation:icon_settings_dragon"
+                        slot-18:
+                          item-model: "voicenation:icon_back"
+                    """
+    };
 
     private final VoiceNationManhunt plugin;
     private volatile YamlConfiguration textures;
@@ -37,18 +95,38 @@ public final class GuiTitleBuilder {
     public void reload() {
         File configFile = new File(plugin.getDataFolder(), "gui-textures.yml");
         YamlConfiguration loaded = YamlConfiguration.loadConfiguration(configFile);
-        if (loaded.getInt("config-version", 0) < 2) {
+        int configVersion = loaded.getInt("config-version", 0);
+        if (configVersion < 3) {
             try {
-                String contents = Files.readString(configFile.toPath(), StandardCharsets.UTF_8)
-                        .replaceAll("(?m)^([ \\t]*enabled:[ \\t]*)false[ \\t]*$", "$1true");
+                String contents = Files.readString(configFile.toPath(), StandardCharsets.UTF_8);
+                if (configVersion < 2) {
+                    contents = contents.replaceAll("(?m)^([ \\t]*enabled:[ \\t]*)false[ \\t]*$", "$1true");
+                }
+                contents = contents
+                        .replace("voicenation:icon_runner", "voicenation:icon_role_runner")
+                        .replace("voicenation:icon_hunter", "voicenation:icon_role_hunter");
+                if ("voicenation:icon_settings".equals(
+                        loaded.getString("game-settings.items.default.item-model", ""))) {
+                    contents = contents.replace(
+                            "    default:\n      item-model: \"voicenation:icon_settings\"\n",
+                            "    slot-10:\n      item-model: \"voicenation:icon_settings_compass\"\n"
+                                    + "    slot-12:\n      item-model: \"voicenation:icon_settings_time\"\n"
+                                    + "    slot-14:\n      item-model: \"voicenation:icon_settings_lives\"\n"
+                                    + "    slot-16:\n      item-model: \"voicenation:icon_settings_dragon\"\n");
+                }
+                for (String defaults : SETTINGS_SUBMENU_DEFAULTS) {
+                    String section = defaults.stripLeading();
+                    String menuId = section.substring(0, section.indexOf(':'));
+                    if (!loaded.contains(menuId)) contents = contents.stripTrailing() + "\n\n" + section;
+                }
                 if (loaded.contains("config-version")) {
-                    contents = contents.replaceAll("(?m)^config-version:[^\\r\\n]*$", "config-version: 2");
+                    contents = contents.replaceAll("(?m)^config-version:[^\\r\\n]*$", "config-version: 3");
                 } else {
-                    contents = contents.stripTrailing() + "\n\nconfig-version: 2\n";
+                    contents = contents.stripTrailing() + "\n\nconfig-version: 3\n";
                 }
                 Files.writeString(configFile.toPath(), contents, StandardCharsets.UTF_8);
             } catch (IOException exception) {
-                throw new IllegalStateException("Could not migrate gui-textures.yml to version 2.", exception);
+                throw new IllegalStateException("Could not migrate gui-textures.yml to version 3.", exception);
             }
             loaded = YamlConfiguration.loadConfiguration(configFile);
         }
