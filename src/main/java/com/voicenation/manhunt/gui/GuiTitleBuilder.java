@@ -13,6 +13,9 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -33,19 +36,35 @@ public final class GuiTitleBuilder {
 
     public void reload() {
         File configFile = new File(plugin.getDataFolder(), "gui-textures.yml");
-        textures = YamlConfiguration.loadConfiguration(configFile);
+        YamlConfiguration loaded = YamlConfiguration.loadConfiguration(configFile);
+        if (loaded.getInt("config-version", 0) < 2) {
+            try {
+                String contents = Files.readString(configFile.toPath(), StandardCharsets.UTF_8)
+                        .replaceAll("(?m)^([ \\t]*enabled:[ \\t]*)false[ \\t]*$", "$1true");
+                if (loaded.contains("config-version")) {
+                    contents = contents.replaceAll("(?m)^config-version:[^\\r\\n]*$", "config-version: 2");
+                } else {
+                    contents = contents.stripTrailing() + "\n\nconfig-version: 2\n";
+                }
+                Files.writeString(configFile.toPath(), contents, StandardCharsets.UTF_8);
+            } catch (IOException exception) {
+                throw new IllegalStateException("Could not migrate gui-textures.yml to version 2.", exception);
+            }
+            loaded = YamlConfiguration.loadConfiguration(configFile);
+        }
+        textures = loaded;
         INVALID_COLOR_WARNINGS.clear();
         INVALID_ITEM_MODEL_WARNINGS.clear();
     }
 
     public boolean isEnabled(String menuId) {
-        return textures.getBoolean(menuId + ".enabled", false);
+        return textures.getBoolean(menuId + ".enabled", true);
     }
 
     public Component build(Player player, String menuId, String fallbackMiniMessage) {
         Component fallback = MINI_MESSAGE.deserialize(fallbackMiniMessage);
         ConfigurationSection menu = textures.getConfigurationSection(menuId);
-        if (menu == null || !menu.getBoolean("enabled", false)
+        if (menu == null || !menu.getBoolean("enabled", true)
                 || player.getUniqueId().getMostSignificantBits() == 0L) {
             return fallback;
         }
@@ -69,7 +88,7 @@ public final class GuiTitleBuilder {
     }
 
     public void applyItemModel(ItemStack item, String menuId, String itemId) {
-        if (!textures.getBoolean(menuId + ".enabled", false)) return;
+        if (!textures.getBoolean(menuId + ".enabled", true)) return;
         String itemModel = textures.getString(menuId + ".items." + itemId + ".item-model",
                 textures.getString(menuId + ".items.default.item-model", ""));
         if (itemModel == null || itemModel.isBlank()) return;

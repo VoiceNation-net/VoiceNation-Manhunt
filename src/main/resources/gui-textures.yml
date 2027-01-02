@@ -1,7 +1,6 @@
 # VoiceNation custom GUI textures
-# Keep every menu disabled until its matching resource-pack texture is ready and published.
-# The standard Minecraft inventory title is preserved whenever a menu is disabled.
-# Set enabled to true only after installing the VoiceNation GUI resource pack for players.
+# All custom menus and item models are enabled by default.
+# config-version activates these defaults in existing server-side config files.
 #
 # font selects the resource-pack font; the supplied pack defines voicenation:gui.
 # negative-space-prefix is a string of negative-space glyphs used to align the
@@ -11,10 +10,12 @@
 # overlay-title is optional plain text rendered after the image, in the default font.
 #
 # Optional custom item models are set by item key and are only applied while the
-# menu is enabled. Otherwise the original vanilla material icon is preserved.
+# menu is enabled.
+
+config-version: 2
 
 main-menu:
-  enabled: false
+  enabled: true
   font: "voicenation:gui"
   negative-space-prefix: "\uF808"
   glyph: "\uE001"
@@ -26,10 +27,10 @@ main-menu:
     hotbar-settings:
       item-model: "voicenation:icon_settings"
     hotbar-hub:
-      item-model: "voicenation:icon_close"
+      item-model: "voicenation:icon_back"
 
 role-select:
-  enabled: false
+  enabled: true
   font: "voicenation:gui"
   negative-space-prefix: "\uF808"
   glyph: "\uE002"
@@ -44,7 +45,7 @@ role-select:
       item-model: "voicenation:icon_hunter"
 
 game-settings:
-  enabled: false
+  enabled: true
   font: "voicenation:gui"
   negative-space-prefix: "\uF808"
   glyph: "\uE004"
@@ -54,6 +55,6 @@ game-settings:
     default:
       item-model: "voicenation:icon_settings"
     slot-18:
-      item-model: "voicenation:icon_close"
+      item-model: "voicenation:icon_back"
     slot-22:
       item-model: "voicenation:icon_auto_start"
