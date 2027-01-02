@@ -430,7 +430,6 @@ public final class MatchListener implements Listener {
             fillerMeta.displayName(MINI_MESSAGE.deserialize("")
                     .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE));
             filler.setItemMeta(fillerMeta);
-            plugin.guiTitleBuilder().applyCustomModelData(filler, "main-menu", "filler");
             for (int slot = 0; slot < inventory.getSize(); slot++) inventory.setItem(slot, filler);
         }
 
@@ -450,7 +449,7 @@ public final class MatchListener implements Listener {
             meta.getPersistentDataContainer().set(
                     spectatorTargetKey, PersistentDataType.STRING, target.getUniqueId().toString());
             head.setItemMeta(meta);
-            plugin.guiTitleBuilder().applyCustomModelData(head, "main-menu", "slot-" + slots[index]);
+            plugin.guiTitleBuilder().applyItemModel(head, "main-menu", "slot-" + slots[index]);
             inventory.setItem(slots[index], head);
         }
         spectator.openInventory(inventory);

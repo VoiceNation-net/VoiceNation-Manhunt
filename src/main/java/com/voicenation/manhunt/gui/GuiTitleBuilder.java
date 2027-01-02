@@ -1,11 +1,11 @@
 package com.voicenation.manhunt.gui;
 
 import com.voicenation.manhunt.VoiceNationManhunt;
+import org.bukkit.NamespacedKey;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.MiniMessage;
-import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
@@ -20,8 +20,8 @@ public final class GuiTitleBuilder {
     private static final MiniMessage MINI_MESSAGE = MiniMessage.miniMessage();
     private static final Key DEFAULT_FONT = Key.key("voicenation", "gui");
     private static final String DEFAULT_PREFIX = "\uF808";
-    private static final int TRANSPARENT_SLOT_MODEL_DATA = 1001;
     private static final Set<String> INVALID_COLOR_WARNINGS = ConcurrentHashMap.newKeySet();
+    private static final Set<String> INVALID_ITEM_MODEL_WARNINGS = ConcurrentHashMap.newKeySet();
 
     private final VoiceNationManhunt plugin;
     private volatile YamlConfiguration textures;
@@ -35,6 +35,7 @@ public final class GuiTitleBuilder {
         File configFile = new File(plugin.getDataFolder(), "gui-textures.yml");
         textures = YamlConfiguration.loadConfiguration(configFile);
         INVALID_COLOR_WARNINGS.clear();
+        INVALID_ITEM_MODEL_WARNINGS.clear();
     }
 
     public boolean isEnabled(String menuId) {
@@ -67,16 +68,22 @@ public final class GuiTitleBuilder {
         return title;
     }
 
-    public void applyCustomModelData(ItemStack item, String menuId, String itemId) {
-        int customModelData = textures.getInt(
-                menuId + ".items." + itemId + ".custom-model-data",
-                textures.getInt(menuId + ".items.default.custom-model-data", 0));
-        if (customModelData <= 0) return;
-
+    public void applyItemModel(ItemStack item, String menuId, String itemId) {
+        if (!textures.getBoolean(menuId + ".enabled", false)) return;
+        String itemModel = textures.getString(menuId + ".items." + itemId + ".item-model",
+                textures.getString(menuId + ".items.default.item-model", ""));
+        if (itemModel == null || itemModel.isBlank()) return;
+        NamespacedKey key = NamespacedKey.fromString(itemModel);
+        if (key == null) {
+            if (INVALID_ITEM_MODEL_WARNINGS.add(menuId + ":" + itemId)) {
+                plugin.getLogger().warning("Invalid GUI item-model for '" + menuId + "." + itemId
+                        + "': " + itemModel);
+            }
+            return;
+        }
         ItemMeta meta = item.getItemMeta();
         if (meta == null) return;
-        if (customModelData == TRANSPARENT_SLOT_MODEL_DATA && item.getType() == Material.PAPER) return;
-        meta.setCustomModelData(customModelData);
+        meta.setItemModel(key);
         item.setItemMeta(meta);
     }
 

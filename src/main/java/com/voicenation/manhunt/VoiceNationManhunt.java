@@ -352,6 +352,10 @@ public final class VoiceNationManhunt extends JavaPlugin implements Listener, Pl
         List<Player> carriers = List.copyOf(Bukkit.getOnlinePlayers());
         if (carriers.isEmpty()) return;
         publishManhuntStatus(carriers.get(0), carriers.size());
+        for (Player player : carriers) {
+            sendCore(player, "MANHUNT_ROLE_UPDATE", player.getUniqueId().toString(),
+                    matchManager.roleOrderPlaceholder(player.getUniqueId()));
+        }
     }
 
     private void publishManhuntStatus(Player carrier, int onlineCount) {

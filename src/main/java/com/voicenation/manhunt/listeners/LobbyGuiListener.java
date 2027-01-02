@@ -283,7 +283,7 @@ public final class LobbyGuiListener implements Listener {
         ItemMeta meta = item.getItemMeta();
         meta.getPersistentDataContainer().set(hotbarItemKey, PersistentDataType.STRING, action);
         item.setItemMeta(meta);
-        plugin.guiTitleBuilder().applyCustomModelData(item, "main-menu", "hotbar-" + action);
+        plugin.guiTitleBuilder().applyItemModel(item, "main-menu", "hotbar-" + action);
         return item;
     }
 
@@ -503,13 +503,12 @@ public final class LobbyGuiListener implements Listener {
             return;
         }
         ItemStack filler = createItem(Material.GRAY_STAINED_GLASS_PANE, "", List.of());
-        plugin.guiTitleBuilder().applyCustomModelData(filler, menuId, "filler");
         for (int slot = 0; slot < inventory.getSize(); slot++) inventory.setItem(slot, filler);
     }
 
     private void setMenuItem(Inventory inventory, int slot, Material material, String name, List<String> lore) {
         ItemStack item = createItem(material, name, lore);
-        plugin.guiTitleBuilder().applyCustomModelData(item, guiMenuId(inventory), "slot-" + slot);
+        plugin.guiTitleBuilder().applyItemModel(item, guiMenuId(inventory), "slot-" + slot);
         inventory.setItem(slot, item);
     }
 

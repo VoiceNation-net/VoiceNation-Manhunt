@@ -10,15 +10,8 @@
 # title-color must stay pure white (#FFFFFF); other colors tint bitmap textures.
 # overlay-title is optional plain text rendered after the image, in the default font.
 #
-# Optional item custom model data can be set for every item with items.default or
-# for a specific button/filler by its item key:
-#   items:
-#     slot-11:
-#       custom-model-data: 1000
-# Custom Model Data 1001 is reserved for transparent paper and is never applied to
-# Paper buttons by the GUI helper.
-# A value of 0 disables the override. Current item keys are documented in the
-# VoiceNation Custom GUI Texturepack guide; unknown keys have no effect.
+# Optional custom item models are set by item key and are only applied while the
+# menu is enabled. Otherwise the original vanilla material icon is preserved.
 
 main-menu:
   enabled: false
@@ -28,8 +21,12 @@ main-menu:
   title-color: "#FFFFFF"
   overlay-title: ""
   items:
-    default:
-      custom-model-data: 0
+    hotbar-roles:
+      item-model: "voicenation:icon_manhunt"
+    hotbar-settings:
+      item-model: "voicenation:icon_settings"
+    hotbar-hub:
+      item-model: "voicenation:icon_close"
 
 role-select:
   enabled: false
@@ -39,8 +36,12 @@ role-select:
   title-color: "#FFFFFF"
   overlay-title: ""
   items:
-    default:
-      custom-model-data: 0
+    slot-11:
+      item-model: "voicenation:icon_runner"
+    slot-13:
+      item-model: "voicenation:icon_random"
+    slot-15:
+      item-model: "voicenation:icon_hunter"
 
 game-settings:
   enabled: false
@@ -51,4 +52,8 @@ game-settings:
   overlay-title: ""
   items:
     default:
-      custom-model-data: 0
+      item-model: "voicenation:icon_settings"
+    slot-18:
+      item-model: "voicenation:icon_close"
+    slot-22:
+      item-model: "voicenation:icon_auto_start"
